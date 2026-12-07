@@ -263,7 +263,14 @@ def install_vapoursynth_portable(target_dir: Path) -> None:
         ]
 
         print("  Running installer (this may take a minute)...")
-        result = subprocess.run(cmd, cwd=target_parent)
+        # The workflow shell is PowerShell 7, and its module path reaches this
+        # 5.1 child through the inherited PSModulePath. Expand-Archive then
+        # loads the PS7 copy of Microsoft.PowerShell.Archive, which calls a
+        # .NET-Core-only overload and fails, leaving the install half-done
+        # while still exiting 0. Without the variable, 5.1 assembles its own
+        # default module paths.
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        result = subprocess.run(cmd, cwd=target_parent, env=env)
 
         if result.returncode != 0:
             print(f"ERROR: VapourSynth installer failed with code {result.returncode}")

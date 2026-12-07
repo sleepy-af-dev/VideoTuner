@@ -5,7 +5,7 @@
 .DESCRIPTION
     ffms2 has published no binary since 5.0, so the bundled release builds one
     from a later commit instead. Everything is pinned: the ffms2 commit, the
-    AviSynthPlus commit its headers come from, and the vcpkg tag that decides
+    AviSynthPlus commit its headers come from, and the vcpkg commit that decides
     which FFmpeg gets linked. The FFmpeg version is read back from vcpkg after
     installing rather than assumed, since the pin is only worth something if it
     is checked.
@@ -39,10 +39,16 @@ $FFMS2_COMMIT = '3af2ef2ae47bc30b64597c9e419e5b19c4bda7d8'
 # Only avs_core\include is used, so this is fetched one commit deep. A shallow
 # fetch-by-commit will not resolve an abbreviated SHA in any case.
 $AVS_COMMIT      = 'cfdaf8eb8a0a05b14edf7e73736df382bb876592'
-$VCPKG_TAG       = '2026.07.29'
-$FFMPEG_VERSION  = '8.1.2'
+# A master commit rather than a release tag: the newest release (2026.10.16)
+# predates both the FFmpeg 9.1 port and the dav1d 1.5.5 fix that lets dav1d
+# compile against the MSVC 14.52 the runner image ships. Move to a release tag
+# once one contains both.
+$VCPKG_COMMIT    = '085a2c3559229d0f0828d8eabc5d8acecefef2ba'
+$FFMPEG_VERSION  = '9.1'
 $TRIPLET         = 'x64-windows-static'
-$FFMPEG_FEATURES = 'avcodec,avdevice,avfilter,avformat,swresample,swscale,zlib,bzip2,core,dav1d,gpl,version3,lzma,openssl,xml2'
+# The port defines no 'core' feature in either tree used here, so listing it
+# was a no-op; it is gone rather than kept as decoration.
+$FFMPEG_FEATURES = 'avcodec,avdevice,avfilter,avformat,swresample,swscale,zlib,bzip2,dav1d,gpl,version3,lzma,openssl,xml2'
 
 $Ffms2Repo = 'https://github.com/FFMS/ffms2.git'
 $AvsRepo   = 'https://github.com/AviSynth/AviSynthPlus.git'
@@ -57,7 +63,7 @@ function Run($file, [string[]]$argList) {
 
 # A shortened SHA still checks out, so nothing else would notice the pin being
 # weakened. This is the only thing that catches it.
-foreach ($pin in @{ ffms2 = $FFMS2_COMMIT; AviSynthPlus = $AVS_COMMIT }.GetEnumerator()) {
+foreach ($pin in @{ ffms2 = $FFMS2_COMMIT; AviSynthPlus = $AVS_COMMIT; vcpkg = $VCPKG_COMMIT }.GetEnumerator()) {
     if ($pin.Value -notmatch '^[0-9a-f]{40}$') {
         Die "$($pin.Key) commit pin must be a full 40-character SHA, got '$($pin.Value)'"
     }
@@ -101,8 +107,12 @@ if (-not (Test-Path $avsHdr)) { Die "AviSynthPlus checked out but $avsHdr is mis
 
 # ------------------------------ 2. FFmpeg via vcpkg -----------------------------
 if (-not (Test-Path (Join-Path $VcpkgDir '.git'))) {
-    Info "cloning vcpkg at $VCPKG_TAG"
-    Run 'git' @('clone', '--quiet', '--depth', '1', '--branch', $VCPKG_TAG, $VcpkgRepo, $VcpkgDir)
+    Info "fetching vcpkg at $($VCPKG_COMMIT.Substring(0,7))"
+    New-Item -ItemType Directory -Force $VcpkgDir | Out-Null
+    Run 'git' @('-C', $VcpkgDir, 'init', '--quiet')
+    Run 'git' @('-C', $VcpkgDir, 'remote', 'add', 'origin', $VcpkgRepo)
+    Run 'git' @('-C', $VcpkgDir, 'fetch', '--quiet', '--depth', '1', 'origin', $VCPKG_COMMIT)
+    Run 'git' @('-C', $VcpkgDir, 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
 }
 $Vcpkg = Join-Path $VcpkgDir 'vcpkg.exe'
 if (-not (Test-Path $Vcpkg)) {
@@ -118,8 +128,8 @@ $m = [regex]::Match($installed, "(?m)^ffmpeg:$([regex]::Escape($TRIPLET))\s+(\S+
 if (-not $m.Success) { Die "vcpkg reported success but ffmpeg:$TRIPLET is not installed" }
 $installedVersion = $m.Groups[1].Value
 if ($installedVersion -notlike "$FFMPEG_VERSION*") {
-    Die ("FFmpeg pin not honoured: expected $FFMPEG_VERSION, vcpkg $VCPKG_TAG installed " +
-         "'$installedVersion'. Update `$VCPKG_TAG and `$FFMPEG_VERSION together.")
+    Die ("FFmpeg pin not honoured: expected $FFMPEG_VERSION, vcpkg $($VCPKG_COMMIT.Substring(0,7)) installed " +
+         "'$installedVersion'. Update `$VCPKG_COMMIT and `$FFMPEG_VERSION together.")
 }
 Info "ffmpeg $installedVersion"
 

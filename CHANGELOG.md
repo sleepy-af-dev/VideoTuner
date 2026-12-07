@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The ffms2 build releases bundle now links against FFmpeg 9.1 instead of 8.1.2, and its dav1d AV1 decoder moved from 1.5.3 to 1.5.5
+
 ## [0.7.1] - 2026-10-19
 
 ### Changed

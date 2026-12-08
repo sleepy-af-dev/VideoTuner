@@ -1178,5 +1178,6 @@ def test_vspipe_missing_runtime_message_names_the_redistributable() -> None:
     message = vspipe_missing_runtime_message(0xC0000135)
 
     assert message is not None
-    assert "aka.ms/vc14/vc_redist.x64.exe" in message
+    expected = "learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
+    assert expected in message
     assert vspipe_missing_runtime_message(0) is None

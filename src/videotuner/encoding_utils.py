@@ -631,8 +631,9 @@ def vspipe_missing_runtime_message(exit_code: int) -> str | None:
     if exit_code == 0xC0000135:
         return (
             "vspipe cannot start: the VC++ 2015-2022 Redistributable (x64) is "
-            "missing. Install it from https://aka.ms/vc14/vc_redist.x64.exe, "
-            "then re-run VideoTuner."
+            "missing. Install it from the official Microsoft page "
+            "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist "
+            "and then re-run VideoTuner."
         )
     return None
 

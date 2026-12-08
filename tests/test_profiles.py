@@ -1,8 +1,11 @@
 """Tests for profile management functionality."""
 
+import pytest
+
 from videotuner.encoder_type import EncoderType
 from videotuner.profiles import (
     Profile,
+    ProfileError,
     get_all_groups,
     get_profiles_by_groups,
 )
@@ -237,3 +240,26 @@ class TestProfileClass:
         )
 
         assert profile.encoder == EncoderType.X264
+
+
+class TestForbiddenSettings:
+    """Profile settings must not be able to write files or move the bitstream."""
+
+    @pytest.mark.parametrize("key", ["output", "stats", "csv", "paramfile", "reconfig"])
+    def test_file_touching_setting_is_rejected(self, key: str) -> None:
+        with pytest.raises(ProfileError, match="not allowed"):
+            _ = Profile(
+                name="Test",
+                description="Test profile",
+                settings={key: "C:\\elsewhere\\out.hevc"},
+                encoder=EncoderType.X265,
+            )
+
+    def test_safe_settings_still_load(self) -> None:
+        profile = Profile(
+            name="Test",
+            description="Test profile",
+            settings={"preset": "slow", "crf": 16},
+            encoder=EncoderType.X265,
+        )
+        assert profile.settings["preset"] == "slow"

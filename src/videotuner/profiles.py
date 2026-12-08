@@ -71,6 +71,17 @@ class Profile:
         """
         from .x265_params import VALID_PRESETS
 
+        # Encoder options that write files or redirect output. A shared profile
+        # must not be able to move the bitstream or write anywhere the process
+        # can reach.
+        file_touching = {"output", "stats", "csv", "paramfile", "reconfig"}
+        forbidden = sorted(file_touching & self.settings.keys())
+        if forbidden:
+            raise ProfileError(
+                f"Profile '{self.name}': settings {forbidden} are not allowed "
+                + "because they write files or redirect encoder output."
+            )
+
         # Check for inverse boolean syntax (error - suggest fix)
         # Common boolean parameters that users might try to set to false.
         # x265 has additional HEVC-specific boolean params.
@@ -625,14 +636,14 @@ def load_profiles(profile_file: Path | None = None) -> dict[str, Profile]:
             paths_str = "\n  - ".join(str(p) for p in candidates)
             raise ProfileError(
                 f"Multiple profile files found:\n  - {paths_str}\n"
-                + "Please specify which file to use with --profile-file, or remove duplicates."  # noqa: E501  # TODO(E501): shorten line
+                + "Please remove or rename the extra files so only one remains."
             )
         elif len(candidates) == 1:
             profile_file = candidates[0]
         else:
             raise ProfileError(
                 f"Profile file not found. Searched:\n  - {cwd_path}\n  - {project_path}\n"  # noqa: E501  # TODO(E501): shorten line
-                + "Please create a profiles.yaml file or specify --profile-file."
+                + "Please create a profiles.yaml file."
             )
 
     # Check if explicitly specified file exists

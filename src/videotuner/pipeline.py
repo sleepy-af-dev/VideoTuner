@@ -27,6 +27,7 @@ from .encoding_utils import (
     SampledSource,
     UsableRange,
     build_source_index,
+    check_vspipe_runtime,
     combine_crop_values,
     indexer_spec,
     is_hdr_video,
@@ -1312,6 +1313,15 @@ def main(argv: Iterable[str] | None = None) -> int:
     use_utf8_output(sys.stdout, sys.stderr)
 
     args = parse_cli(argv)
+
+    # A missing VC++ runtime kills vspipe with a cryptic 0xC0000135 partway
+    # through the first encode. Say once, up front, what to install.
+    runtime_message = check_vspipe_runtime()
+    if runtime_message:
+        PipelineDisplay(show_title=False).console.print(
+            f"[bold red]Error:[/bold red] {runtime_message}"
+        )
+        return 1
 
     if args.as_one_source and not Path(args.input).is_dir():
         # Erroring costs a re-run; continuing costs a full encode measuring

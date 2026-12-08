@@ -17,7 +17,7 @@ from typing import IO
 
 from .constants import FPS_DENOMINATOR
 from .encoder_type import EncoderType
-from .utils import ensure_dir, run_capture, warn_user
+from .utils import ensure_dir, get_app_root, run_capture, warn_user
 
 # Directory name for bundled VapourSynth portable installation
 VAPOURSYNTH_PORTABLE_DIR = "vapoursynth-portable"
@@ -451,9 +451,12 @@ def build_source_index(
 
     try:
         log.info("Building %s index for source...", spec.display_name)
+        # The indexer exe loads VapourSynth DLLs, so it needs the same portable
+        # environment every other VS process runs with.
         _ = run_capture(
             index_args,
             cwd=cwd,
+            env=vs_env.build_env(),
             line_callback=line_handler,
         )
         log.info("%s index created successfully", spec.display_name)
@@ -612,6 +615,44 @@ class VapourSynthEnv:
             env["VSSCRIPT_LIBRARY_PATH"] = str(self.vsscript_dll)
 
         return env
+
+
+def vspipe_missing_runtime_message(exit_code: int) -> str | None:
+    """Guided error text for when vspipe died because a DLL is missing.
+
+    Args:
+        exit_code: Exit code of the vspipe probe process.
+
+    Returns:
+        The message to show the user, or None when the exit code means
+        something else. 0xC0000135 is STATUS_DLL_NOT_FOUND: on hosts without
+        the VC++ runtime, vspipe exits with it before printing anything.
+    """
+    if exit_code == 0xC0000135:
+        return (
+            "vspipe cannot start: the VC++ 2015-2022 Redistributable (x64) is "
+            "missing. Install it from https://aka.ms/vc14/vc_redist.x64.exe, "
+            "then re-run VideoTuner."
+        )
+    return None
+
+
+def check_vspipe_runtime() -> str | None:
+    """Probe vspipe once at startup; return guided text when its runtime is missing.
+
+    Best effort: when the portable tree or vspipe itself is absent, the error
+    paths that already report that are left to speak.
+    """
+    try:
+        vs_env = VapourSynthEnv.from_cwd(get_app_root())
+        proc = subprocess.run(
+            [str(vs_env.vspipe_bin), "--version"], capture_output=True, timeout=60
+        )
+    except Exception:
+        # A probe that cannot run must not block the run; the real stages
+        # report anything still wrong with their own errors.
+        return None
+    return vspipe_missing_runtime_message(proc.returncode)
 
 
 @dataclass(frozen=True)

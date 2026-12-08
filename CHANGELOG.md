@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The ffms2 build releases bundle now links against FFmpeg 9.1 instead of 8.1.2, and its dav1d AV1 decoder moved from 1.5.3 to 1.5.5
 
+### Fixed
+
+- Startup now checks that vspipe can run. On a host without the VC++ 2015-2022 Redistributable (x64), the run ends with the official download link instead of a cryptic `0xC0000135` partway through the first encode
+- Quality target checks reject unmeasured (NaN or infinite) scores instead of counting them as passing
+- Profile files can no longer set encoder options that write files or redirect output (`output`, `stats`, `csv`, `paramfile`, `reconfig`)
+- An encode that exits successfully but leaves no output file now fails at the encode stage, instead of being muxed and reported as done
+- The index pre-build now runs with the VapourSynth portable environment, so it no longer fails on a clean host and falls back to on-the-fly indexing
+- Profile file discovery errors no longer suggest a `--profile-file` flag that does not exist
+
+### Security
+
+- CI and release workflows pin third-party actions to commit SHAs
+- The release workflow passes the tag name through an environment variable instead of writing it into shell commands
+- The build verifies the SHA256 of the `get-pip.py` bootstrap before the installer runs it
+
 ## [0.7.1] - 2026-10-19
 
 ### Changed

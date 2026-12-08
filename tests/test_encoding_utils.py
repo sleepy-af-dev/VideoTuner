@@ -36,6 +36,7 @@ from videotuner.encoding_utils import (
     read_indexed_frame_count,
     resolve_absolute_path,
     run_vspipe_encode,
+    vspipe_missing_runtime_message,
 )
 
 
@@ -1170,3 +1171,13 @@ class TestCombineCropValues:
 
     def test_no_values_means_no_crop(self) -> None:
         assert combine_crop_values([]) == CropValues(left=0, right=0, top=0, bottom=0)
+
+
+def test_vspipe_missing_runtime_message_names_the_redistributable() -> None:
+    """0xC0000135 is STATUS_DLL_NOT_FOUND; the fix is an install, not a rerun."""
+    message = vspipe_missing_runtime_message(0xC0000135)
+
+    assert message is not None
+    expected = "learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
+    assert expected in message
+    assert vspipe_missing_runtime_message(0) is None

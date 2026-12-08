@@ -93,6 +93,10 @@ DEPENDS_URL = "https://dependencywalker.com/depends22_x64.zip"
 # To update: download file, run: python -c "import hashlib; print(hashlib.sha256(open('file','rb').read()).hexdigest())"  # noqa: E501  # TODO(E501): shorten line
 CHECKSUMS = {
     "vapoursynth_installer": "ee5bb140137ad5321e03b5421670331483cf50eea20de3086b9620f76e439d7f",  # noqa: E501  # TODO(E501): shorten line
+    # The VS installer script fetches and executes this bootstrap from a
+    # mutable endpoint; patch_vs_installer verifies it before execution. When
+    # PyPI updates the bootstrap, this pin fails the build until refreshed.
+    "get_pip": "356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98",
     "x264": "e79043b415030e189bbfaba4a33b83fdebb0000876fe25a3a306b0da98782c49",
     "x265": "53c2da979f2b66204b7bfbd7074356a59ee7bac14bffa3d3ad5cbff066e19200",
     "ffms2": "e867a3df7262865107df40f230f5b8e1455905eba9b8852e6f35b1227537caeb",
@@ -159,6 +163,9 @@ def patch_vs_installer(script: str) -> tuple[str, list[str], list[str]]:
     - Raises the Python patch version probe limit, which upstream sets just above
       the newest release at the time and which silently caps the Python version
       installed once the interpreter gains more patch releases
+    - Verifies the get-pip.py bootstrap by SHA256 before the installer executes
+      it. The endpoint is mutable, so the build fails loudly when the served
+      bytes differ from the reviewed pin instead of running different ones
 
     Returns:
         Tuple of (patched script, applied descriptions, skipped descriptions).
@@ -188,6 +195,32 @@ def patch_vs_installer(script: str) -> tuple[str, list[str], list[str]]:
         )
     elif not probe_match:
         skipped.append("Python patch version probe limit")
+
+    # Fix 3: Pin the get-pip.py bootstrap by digest. Upstream downloads it from
+    # a mutable endpoint and executes it. The check makes the build fail when
+    # the served bytes differ from the reviewed pin. It runs after Fix 1 has
+    # rewritten the line, and is skipped when the check is already in place.
+    digest = CHECKSUMS["get_pip"]
+    getpip_pattern = re.compile(
+        r"(Invoke-WebRequest[^\r\n]*bootstrap\.pypa\.io/get-pip\.py[^\r\n]*\r?\n)"
+        r"(?!\$getPipHash)"
+    )
+    if getpip_pattern.search(script):
+        verification = (
+            "$getPipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "
+            '"$DownloadFolder\\get-pip.py").Hash\n'
+            f'if ($getPipHash -ne "{digest}") {{\n'
+            f'    throw "get-pip.py SHA256 mismatch: expected {digest}, '
+            "got $getPipHash. bootstrap.pypa.io/get-pip.py is mutable; if "
+            f"PyPI updated it, refresh CHECKSUMS['get_pip'] in build.py.\"\n"
+            "}\n"
+        )
+        script = getpip_pattern.sub(
+            lambda m: m.group(0) + verification, script, count=1
+        )
+        applied.append("Pinned get-pip.py bootstrap by SHA256")
+    else:
+        skipped.append("get-pip.py SHA256 pin")
 
     return script, applied, skipped
 

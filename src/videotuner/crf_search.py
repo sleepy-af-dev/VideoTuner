@@ -6,6 +6,7 @@ that meets all user-specified quality targets.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .constants import METRIC_DECIMALS
@@ -111,7 +112,12 @@ class CRFSearchState:
         for target in self.targets:
             if target.metric_name not in scores:
                 return False
-            if round(scores[target.metric_name], target.metric_decimals) < round(
+            score = scores[target.metric_name]
+            # NaN and inf fail every comparison, so an unmeasured score would
+            # otherwise count as meeting the target.
+            if not math.isfinite(score):
+                return False
+            if round(score, target.metric_decimals) < round(
                 target.target_value, target.metric_decimals
             ):
                 return False

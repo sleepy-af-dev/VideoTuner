@@ -186,7 +186,9 @@ def check_scores_meet_targets(
         if target.metric_name not in scores:
             return False
         score = scores[target.metric_name]
-        if score is None:
+        # An unmeasured score is not a passing score: NaN and inf fail every
+        # comparison, so they would otherwise sail through the check below.
+        if score is None or not math.isfinite(score):
             return False
         if round(score, target.metric_decimals) < round(
             target.target_value, target.metric_decimals

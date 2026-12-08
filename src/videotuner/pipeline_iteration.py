@@ -550,6 +550,15 @@ def _encode_crf_metric(
             ctx.log.error("Failed to create %s distorted encode: %s", metric_label, e)
             return None
 
+    # An encoder can exit 0 without leaving a file where the pipeline expects
+    # one (a profile option can redirect the bitstream). Fail here instead of
+    # muxing a missing file and reporting success.
+    if not bitstream_path.exists():
+        ctx.log.error(
+            "%s encode created no output file: %s", metric_label, bitstream_path
+        )
+        return None
+
     # Mux bitstream to MKV
     with ctx.display.stage(
         f"Muxing {metric_label} samples",
@@ -721,6 +730,7 @@ def run_single_bitrate_iteration(
                   vmaf_distorted_path, ssim2_distorted_path)
     """
     from .pipeline_types import get_profile_dir
+    from .pipeline_validation import validate_assessment_results
     from .profiles import ProfileError
     from .utils import log_section
 
@@ -925,6 +935,14 @@ def run_single_bitrate_iteration(
         ctx.log.info("VMAF assessment complete")
     if ssim2_results:
         ctx.log.info("SSIM2 assessment complete")
+
+    # Validate assessment results
+    validate_assessment_results(
+        vmaf_results if vmaf_results else None,
+        ssim2_results if ssim2_results else None,
+        f"bitrate {bitrate_kbps} kbps iteration {iteration}",
+        ctx.log,
+    )
 
     # Extract scores and calculate predicted bitrate
     scores = extract_scores(vmaf_results, ssim2_results)

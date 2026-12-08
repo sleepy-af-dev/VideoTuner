@@ -266,6 +266,18 @@ class TestCheckScoresMeetTargets:
         targets = [QualityTarget("vmaf_mean", 90.0)]
         assert check_scores_meet_targets(scores, targets) is False
 
+    def test_returns_false_when_score_is_nan(self):
+        """Test that check returns False when score is NaN (unmeasured)."""
+        scores: dict[str, float | None] = {"vmaf_mean": float("nan")}
+        targets = [QualityTarget("vmaf_mean", 90.0)]
+        assert check_scores_meet_targets(scores, targets) is False
+
+    def test_returns_false_when_score_is_infinite(self):
+        """Test that check returns False when score is infinite (unmeasured)."""
+        scores: dict[str, float | None] = {"vmaf_mean": float("inf")}
+        targets = [QualityTarget("vmaf_mean", 90.0)]
+        assert check_scores_meet_targets(scores, targets) is False
+
     def test_returns_true_when_all_targets_met(self):
         """Test that check returns True when all targets are met."""
         scores: dict[str, float | None] = {"vmaf_mean": 95.0, "ssim2_mean": 85.0}

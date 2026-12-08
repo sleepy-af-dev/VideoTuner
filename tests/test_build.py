@@ -178,3 +178,32 @@ def test_download_guard_covers_every_file_it_extracts(
             f"{name} skipped its download with {missing} missing, so its guard"
             " tests fewer files than it installs"
         )
+
+
+#: The get-pip.py download line as it appears after Fix 1 has run.
+GETPIP_LINE = (
+    'Invoke-WebRequest -UseBasicParsing -Uri "https://bootstrap.pypa.io/get-pip.py" '
+    '-OutFile "$DownloadFolder\\get-pip.py"\n'
+)
+
+
+def test_getpip_pin_inserted_right_after_the_download() -> None:
+    """The bootstrap is executed by the installer; the check must precede that."""
+    original = f"{GETPIP_LINE}Write-Host next"
+    patched, applied, skipped = patch_vs_installer(original)
+
+    assert "get-pip.py SHA256 pin" not in skipped
+    assert any("get-pip" in desc for desc in applied)
+    assert CHECKSUMS["get_pip"] in patched
+    assert patched.index("Get-FileHash") < patched.index("Write-Host next")
+
+
+def test_getpip_pin_skipped_when_absent_and_not_doubled() -> None:
+    _, applied, skipped = patch_vs_installer(FETCH)
+    assert "get-pip.py SHA256 pin" in skipped
+    assert not any("get-pip" in desc for desc in applied)
+
+    patched, _, _ = patch_vs_installer(GETPIP_LINE)
+    again, applied_again, _ = patch_vs_installer(patched)
+    assert again.count("Get-FileHash") == 1
+    assert not applied_again

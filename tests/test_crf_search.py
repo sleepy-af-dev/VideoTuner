@@ -357,3 +357,25 @@ class TestQualityTarget:
             "vmaf_mean", 99.0, current_value=98.94, metric_decimals=1
         )
         assert not target_1dp_fail.is_met()
+
+
+class TestUnmeasuredScores:
+    """Scores that were never measured must not count as meeting targets."""
+
+    def test_nan_score_is_not_recorded_as_passing(self):
+        """NaN fails every comparison, so it would otherwise count as passing."""
+        targets = [QualityTarget("vmaf_mean", 95.0)]
+        state = CRFSearchState(targets, crf_interval=0.5)
+
+        state.add_result(16.0, {"vmaf_mean": float("nan")})
+
+        assert state.passing_crf is None
+        assert state.failing_crf is not None
+
+    def test_inf_score_is_not_recorded_as_passing(self):
+        targets = [QualityTarget("vmaf_mean", 95.0)]
+        state = CRFSearchState(targets, crf_interval=0.5)
+
+        state.add_result(16.0, {"vmaf_mean": float("inf")})
+
+        assert state.passing_crf is None

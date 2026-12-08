@@ -721,6 +721,7 @@ def run_single_bitrate_iteration(
                   vmaf_distorted_path, ssim2_distorted_path)
     """
     from .pipeline_types import get_profile_dir
+    from .pipeline_validation import validate_assessment_results
     from .profiles import ProfileError
     from .utils import log_section
 
@@ -925,6 +926,14 @@ def run_single_bitrate_iteration(
         ctx.log.info("VMAF assessment complete")
     if ssim2_results:
         ctx.log.info("SSIM2 assessment complete")
+
+    # Validate assessment results
+    validate_assessment_results(
+        vmaf_results if vmaf_results else None,
+        ssim2_results if ssim2_results else None,
+        f"bitrate {bitrate_kbps} kbps iteration {iteration}",
+        ctx.log,
+    )
 
     # Extract scores and calculate predicted bitrate
     scores = extract_scores(vmaf_results, ssim2_results)

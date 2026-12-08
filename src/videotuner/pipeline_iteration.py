@@ -550,6 +550,15 @@ def _encode_crf_metric(
             ctx.log.error("Failed to create %s distorted encode: %s", metric_label, e)
             return None
 
+    # An encoder can exit 0 without leaving a file where the pipeline expects
+    # one (a profile option can redirect the bitstream). Fail here instead of
+    # muxing a missing file and reporting success.
+    if not bitstream_path.exists():
+        ctx.log.error(
+            "%s encode created no output file: %s", metric_label, bitstream_path
+        )
+        return None
+
     # Mux bitstream to MKV
     with ctx.display.stage(
         f"Muxing {metric_label} samples",

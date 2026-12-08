@@ -20,7 +20,7 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Install from the lockfile rather than resolving. pip took the newest
       # nuitka satisfying the constraint in pyproject, so the published binary
@@ -46,11 +46,14 @@ jobs:
       - name: Verify tag matches version
         if: github.event_name == 'push'
         shell: bash
+        env:
+          # Through the environment, not interpolated into the script: a tag
+          # name is untrusted text once anyone besides the owner can push tags.
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          TAG_VERSION="${{ github.ref_name }}"
           CODE_VERSION="v${{ steps.version.outputs.version }}"
-          if [ "$TAG_VERSION" != "$CODE_VERSION" ]; then
-            echo "::error::Tag ($TAG_VERSION) does not match code version ($CODE_VERSION)"
+          if [ "$TAG_NAME" != "$CODE_VERSION" ]; then
+            echo "::error::Tag ($TAG_NAME) does not match code version ($CODE_VERSION)"
             exit 1
           fi
 
@@ -71,7 +74,7 @@ jobs:
       # matches archives by ABI hash and the MSVC toolset ships with the image.
       # See the fuller note in ci.yml.
       - name: Cache vcpkg packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/vcpkg-cache
           key: vcpkg-${{ runner.os }}-${{ steps.image.outputs.version }}-${{ hashFiles('.github/scripts/build-ffms2.ps1') }}
@@ -99,8 +102,10 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # Untrusted text through the environment, not into the command line.
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          gh release create "${{ github.ref_name }}" `
+          gh release create "$env:TAG_NAME" `
             --title "VideoTuner v${{ steps.version.outputs.version }}" `
             --notes-file release_notes.md `
             "dist/VideoTuner-v${{ steps.version.outputs.version }}.zip"
@@ -110,7 +115,7 @@ jobs:
       # written by hand, so they are worth reading before a tag exists.
       - name: Upload dry-run build
         if: github.event_name != 'push'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: VideoTuner-v${{ steps.version.outputs.version }}-dry-run
           path: |

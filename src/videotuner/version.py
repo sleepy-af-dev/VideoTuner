@@ -3,4 +3,4 @@
 Release notes live in CHANGELOG.md, which the release workflow reads directly.
 """
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"

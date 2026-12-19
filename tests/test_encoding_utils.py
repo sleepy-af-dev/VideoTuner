@@ -1095,6 +1095,41 @@ class TestRunVspipeEncodeStop:
         assert len(out.splitlines()) == 50
 
 
+class TestRunVspipeEncodeReaderExitsEarly:
+    """A reader that stops early but exits 0, leaving vspipe a broken pipe."""
+
+    def test_the_error_shows_how_far_the_reader_got(self) -> None:
+        # vspipe reports only its failed write. The reader's exit status and
+        # last output are the evidence of why it stopped.
+        producer = [
+            sys.executable,
+            "-c",
+            "import sys\ntry:\n    for i in range(200_000):\n"
+            + "        sys.stdout.write(f'{i}\\n')\n        sys.stdout.flush()\n"
+            + "except (BrokenPipeError, OSError):\n"
+            + "    sys.stderr.write('Error: fwrite() call failed\\n')\n"
+            + "    sys.exit(1)\n",
+        ]
+        reader = [
+            sys.executable,
+            "-c",
+            "import sys\nfor _ in range(3):\n    sys.stdin.readline()\n"
+            + "sys.stderr.write('frame=    3\\n')\n",
+        ]
+        with pytest.raises(RuntimeError) as caught:
+            _ = run_vspipe_encode(
+                vspipe_args=producer,
+                encoder_args=reader,
+                vs_env=dict(os.environ),
+                cwd=None,
+                line_handler=None,
+            )
+        message = str(caught.value)
+        assert "fwrite() call failed" in message
+        assert "exited 0 before vspipe finished" in message
+        assert "frame=    3" in message
+
+
 class TestCropValues:
     """Tests for CropValues dataclass."""
 

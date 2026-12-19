@@ -19,6 +19,7 @@ quality metrics to find the optimal rate factor for video encoding.
   - [Predicted Bitrate](#predicted-bitrate)
 - [Supported Encoders](#supported-encoders)
 - [System Requirements](#system-requirements)
+  - [HDR input needs a Vulkan driver](#hdr-input-needs-a-vulkan-driver)
 - [Installation](#installation)
   - [Pre-built Release (Recommended)](#pre-built-release-recommended)
   - [From Source](#from-source)
@@ -124,7 +125,7 @@ The CRF search uses interpolated binary search to efficiently find the optimal C
   asks for by number, then hands them to FFmpeg's `cropdetect` filter
 - Finds bars by pixel threshold, tunable with `--cropdetect-limit`
 - HDR sources are tonemapped to SDR first, by the same operator VMAF and SSIMULACRA2
-  use, so a crop does not depend on what the machine can run
+  use. This needs a Vulkan driver: see [HDR input needs a Vulkan driver](#hdr-input-needs-a-vulkan-driver)
 - Detects letterboxing (black bars top/bottom) and pillarboxing (black bars left/right)
 - Reports final dimensions in the console: `Detecting Crop Done! (3840x1608)`
 
@@ -179,6 +180,39 @@ The winner the run reports never changes. This is shown for judgement, not subst
 
 VideoTuner and all bundled dependencies are 64-bit Windows binaries. Linux and macOS are not currently supported.
 
+### HDR input needs a Vulkan driver
+
+VMAF and SSIMULACRA2 are not defined on HDR, so VideoTuner tonemaps an HDR input to SDR
+before it scores it or detects its crop. The tonemapper is libplacebo, which runs on
+Vulkan. SDR inputs do not need Vulkan.
+
+Most PCs already have a Vulkan driver, because current graphics drivers include one.
+This applies to integrated GPUs too. Before an HDR job starts, VideoTuner renders one
+test frame. If no driver can render it, the job stops with a message that points here.
+
+A machine with no GPU, such as a virtual machine or a server, needs a software driver.
+These steps install Mesa's lavapipe, which runs Vulkan on the CPU:
+
+1. If `C:\Windows\System32\vulkan-1.dll` does not exist, install the Vulkan Runtime
+   from [LunarG](https://vulkan.lunarg.com/sdk/home)
+2. Download `mesa3d-26.3.2-release-msvc.7z` from
+   [mesa-dist-win 26.3.2](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.2)
+3. Copy `x64/vulkan_lvp.dll` and `x64/lvp_icd.x86_64.json` from the archive into one
+   folder that will not move, for example `C:\Vulkan\lavapipe`
+4. In an administrator command prompt, register the driver:
+
+   ```bat
+   reg add "HKLM\SOFTWARE\Khronos\Vulkan\Drivers" /v "C:\Vulkan\lavapipe\lvp_icd.x86_64.json" /t REG_DWORD /d 0 /f
+   ```
+
+Use the registry, not the `VK_DRIVER_FILES` environment variable: Vulkan ignores that
+variable in a process that runs as administrator. mesa-dist-win also has its own deploy
+script, which can do the same job, but VideoTuner has not been tested with it.
+
+A software driver is slower than a GPU. On a 32-thread CPU it tonemaps about 15 frames
+per second at 4K. Its scores can also differ very slightly from a GPU's, so compare
+HDR scores from the same machine.
+
 ## Installation
 
 Both installation methods require these external tools on PATH:
@@ -208,7 +242,7 @@ Download the latest release from the [Releases page](https://github.com/sleepy-a
 | [ffms2](https://github.com/FFMS/ffms2)                                       | 5.1.2 (3af2ef2) | Frame-accurate video indexing (`ffms2.dll`, `ffmsindex.exe`), built from source |
 | [LSMASHSource](https://github.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works) | 1310.0.0.0     | Alternative video indexing (`LSMASHSource.dll`, `LSMASHSource_indexing.exe`), selected with `--indexer lsmash` |
 | [vszip](https://github.com/dnjulek/vapoursynth-zip)                          | 22.1.0         | SSIMULACRA2 quality metric calculation                       |
-| [vs-tonemap](https://github.com/sleepy-af-dev/vs-tonemap)                    | 0.2.0          | Tonemapping for VMAF, SSIMULACRA2 and crop detection (BT.2390 tone curve, BT.2407 gamut mapping) |
+| [vs-placebo](https://github.com/Lypheo/vs-placebo)                             | 2.0.5          | HDR tonemapping for VMAF, SSIMULACRA2 and crop detection (libplacebo BT.2390). Needs a [Vulkan driver](#hdr-input-needs-a-vulkan-driver) |
 
 ### From Source
 
@@ -257,21 +291,17 @@ Create `vapoursynth-portable/vs-plugins/` and place the following plugins in it.
 | ffms2        | 5.0        | [ffms2-5.0-msvc.7z](https://github.com/FFMS/ffms2/releases/tag/5.0)                                                  | `x64/ffms2.dll`, `x64/ffmsindex.exe` |
 | LSMASHSource | 1310.0.0.0 | [L-SMASH-Works-r1310.0.0.0.7z](https://github.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works/releases/tag/1310.0.0.0) | `x64/LSMASHSource.dll`, `x64/LSMASHSource_indexing.exe` |
 | vszip        | 22.1.0     | [vapoursynth_vszip-22.1.0-py3-none-win_amd64.whl](https://pypi.org/project/vapoursynth-vszip/22.1.0/#files)          | `vapoursynth/plugins/vszip/` → `vs-plugins/vszip/` |
-| vs-tonemap   | 0.2.0      | [vs-tonemap-v0.2.0.zip](https://github.com/sleepy-af-dev/vs-tonemap/releases/tag/v0.2.0)                             | `vs-tonemap/` → `vs-plugins/vs-tonemap/` |
+| vs-placebo   | 2.0.5      | [vs_placebo-2.0.5-py3-none-win_amd64.whl](https://pypi.org/project/vs-placebo/2.0.5/#files)                          | `vapoursynth/plugins/libvs_placebo.dll` → `vs-plugins/vs-placebo/` |
 
 > **Note:** 5.0 is the newest ffms2 binary published, and the project has taken
 > commits since. Pre-built releases bundle an ffms2 built from a later commit, so
 > a manual setup using the archive above is on a slightly older ffms2 unless you
 > build it from source yourself.
 
-> **Note:** vs-tonemap installs as a whole directory, so the DLL, its `LICENSE`
-> and its `NOTICE` stay together. The DLL statically links libraries whose
-> licences ask a redistributor to carry their attribution, and the `NOTICE` is
-> that attribution.
->
-> Skip it and HDR assessment stops working. Neither metric is defined on HDR,
-> so an HDR input is tonemapped before VMAF or SSIMULACRA2 scores it, and
-> without the plugin that step fails. SDR inputs are unaffected.
+> **Note:** Skip vs-placebo and HDR assessment stops working. Neither metric
+> is defined on HDR, so an HDR input is tonemapped before VMAF or SSIMULACRA2
+> scores it, and without the plugin that step fails. SDR inputs are unaffected.
+> The plugin also needs a [Vulkan driver](#hdr-input-needs-a-vulkan-driver).
 
 #### 4. Install Encoders
 
@@ -673,7 +703,10 @@ Run `videotuner --help` for complete options. Key options include:
 
 Both metrics always convert an HDR input to SDR before scoring it, because
 neither VMAF nor SSIMULACRA2 is defined on HDR. They use the same tonemapping
-operator, so an HDR score from one is comparable with the other's.
+operator, libplacebo's BT.2390 curve, so an HDR score from one is comparable
+with the other's. The run settings show the source peak the curve maps from,
+and where that value came from. Dynamic metadata (Dolby Vision, HDR10+) is
+ignored, so the base layer that the encoder sees is what gets scored.
 
 `--indexer` applies to every operation that reads video: sample extraction for
 encoding, crop detection, VMAF and SSIMULACRA2. One run therefore reads video

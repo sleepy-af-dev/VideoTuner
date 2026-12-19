@@ -26,8 +26,10 @@ from .encoding_utils import (
     IndexerType,
     SampledSource,
     UsableRange,
+    VapourSynthEnv,
     build_source_index,
     check_vspipe_runtime,
+    check_vulkan_tonemap,
     combine_crop_values,
     indexer_spec,
     is_hdr_video,
@@ -40,7 +42,11 @@ from .media import (
     get_frame_count,
     parse_video_info,
 )
-from .metric_colour import SSIM2_TONEMAP_BACKEND, colour_assumption_notes
+from .metric_colour import (
+    SSIM2_TONEMAP_BACKEND,
+    colour_assumption_notes,
+    tonemap_source,
+)
 from .pipeline_cli import (
     PipelineArgs,
     build_arg_parser,
@@ -427,7 +433,10 @@ def _run_pipeline_body(
     # whichever of them is enabled, or both.
     tonemap_operator: str | None = None
     if (args.vmaf or args.ssim2) and is_hdr_video(info.color_trc):
-        tonemap_operator = SSIM2_TONEMAP_BACKEND
+        tone = tonemap_source(info)
+        tonemap_operator = (
+            f"{SSIM2_TONEMAP_BACKEND}, peak {tone.peak:g} cd/m2 ({tone.origin})"
+        )
 
     # Once per run rather than once per CRF iteration: both assumptions
     # follow from this probe and hold for every assessment that follows.
@@ -490,6 +499,21 @@ def _run_pipeline_body(
             display.console.print(f"\n[bold red]Error:[/bold red] {msg}\n")
             log.error(msg)
             return JobResult.failure(input_path, "HDR source with x264 profile")
+
+    # Before indexing and crop detection, not before the first encode: crop
+    # detection runs first and, on failure, carries on with no crop, and an
+    # assessment-only run has no encode at all.
+    if (crop_detect or args.vmaf or args.ssim2) and is_hdr_video(info.color_trc):
+        vs_env = VapourSynthEnv.from_args(args.vs_dir, args.vs_plugin_dir, repo_root)
+        with display.stage(
+            "Checking the Vulkan driver for HDR tonemapping"
+        ) as vulkan_stage:
+            vulkan_message = check_vulkan_tonemap(vs_env)
+            vulkan_stage.show_done = vulkan_message is None
+        if vulkan_message:
+            display.console.print(f"\n[bold red]Error:[/bold red] {vulkan_message}\n")
+            log.error(vulkan_message)
+            return JobResult.failure(input_path, "no Vulkan driver for HDR tonemapping")
 
     # Warn about ignored arguments when using bitrate profiles
     bitrate_profile_names = [p.name for p in multi_profile_list if p.is_bitrate_mode]

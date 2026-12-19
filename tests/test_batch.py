@@ -6,16 +6,20 @@ the encoding it drives.
 
 from __future__ import annotations
 
+import io
 import logging
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
 from videotuner import batch
 from videotuner.batch import discover_videos, run_batch
+from videotuner.encoding_utils import VapourSynthEnv
 from videotuner.media import VideoInfo
 from videotuner.pipeline_cli import PipelineArgs
 from videotuner.pipeline_types import JobResult
+from videotuner.progress import PipelineDisplay
 
 
 @pytest.fixture(autouse=True)
@@ -332,3 +336,71 @@ class TestJobLogHandlerLifecycle:
             _ = pipeline.run_pipeline(_args(tmp_path / "x.mkv", tmp_path))
 
         assert logging.getLogger().handlers == before
+
+
+class TestPrescanVulkan:
+    """The pre-scan warns at minute zero when HDR files cannot be tonemapped."""
+
+    @staticmethod
+    def _scan(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        hdr: set[str],
+        result: str | None,
+        env: bool = True,
+    ) -> tuple[str, int]:
+        def probe(path: Path, **_kwargs: object) -> VideoInfo:
+            trc = "smpte2084" if path.name in hdr else "bt709"
+            return VideoInfo(fps=24.0, duration=60.0, color_trc=trc)
+
+        checks: list[VapourSynthEnv] = []
+
+        def check(vs_env: VapourSynthEnv) -> str | None:
+            checks.append(vs_env)
+            return result
+
+        monkeypatch.setattr(batch, "parse_video_info", probe)
+        monkeypatch.setattr(batch, "check_vulkan_tonemap", check)
+        out = io.StringIO()
+        display = PipelineDisplay(
+            console=Console(file=out, width=200), show_title=False
+        )
+        videos = [tmp_path / n for n in ("a.mkv", "b.mkv", "c.mkv")]
+        vs_env = VapourSynthEnv.from_args(None, None, tmp_path) if env else None
+        batch._prescan(videos, display, [], "ffprobe", vs_env)  # pyright: ignore[reportPrivateUsage]
+        return out.getvalue(), len(checks)
+
+    def test_hdr_files_are_flagged_and_the_fix_shown_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        text, checks = self._scan(
+            tmp_path, monkeypatch, hdr={"a.mkv", "c.mkv"}, result="INSTALL A DRIVER"
+        )
+        assert checks == 1
+        assert "2 of 3 file(s) are expected to fail" in text
+        assert "a.mkv: HDR source, but no Vulkan driver" in text
+        assert "c.mkv: HDR source, but no Vulkan driver" in text
+        assert "b.mkv" not in text
+        assert text.count("INSTALL A DRIVER") == 1
+
+    def test_a_working_driver_says_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        text, checks = self._scan(tmp_path, monkeypatch, hdr={"a.mkv"}, result=None)
+        assert checks == 1
+        assert text == ""
+
+    def test_an_sdr_batch_does_not_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, checks = self._scan(tmp_path, monkeypatch, hdr=set(), result="X")
+        assert checks == 0
+
+    def test_settings_that_never_tonemap_do_not_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, checks = self._scan(
+            tmp_path, monkeypatch, hdr={"a.mkv"}, result="X", env=False
+        )
+        assert checks == 0

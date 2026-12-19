@@ -23,7 +23,7 @@ from .metric_colour import (
     colour_preamble,
     linearisation_mode,
     missing_colour_tags,
-    missing_mastering_display,
+    tonemap_source,
 )
 from .utils import ensure_dir, run_capture
 
@@ -80,12 +80,14 @@ def _calculate_stats_from_scores(scores: list[float]) -> SSIM2Result:
     )
 
 
-#: Emitted into the .vpy only when the colour chain actually calls vs-tonemap.
+#: Emitted into the .vpy only when the colour chain actually calls vs-placebo.
+#: A backstop: the Vulkan preflight at startup normally catches this first.
 _TONEMAP_GUARD = """
-    if not hasattr(core, 'tonemap'):
+    if not hasattr(core, 'placebo'):
         print(
-            "ERROR: vs-tonemap plugin not loaded; an HDR input cannot be "
-            "tonemapped for SSIMULACRA2. Run tools/update_vs.py to install it.",
+            "ERROR: vs-placebo plugin not loaded; an HDR input cannot be "
+            "tonemapped for SSIMULACRA2. It needs vulkan-1.dll: see 'HDR input "
+            "needs a Vulkan driver' in README.md, or run tools/update_vs.py.",
             file=sys.stderr, flush=True,
         )
         sys.exit(1)
@@ -108,19 +110,19 @@ def _build_ssim2_script(
         dis_path: Distorted video path.
         dis_cache: Index file for the distorted encode.
         preamble: Source defining ``prepare(clip)``, from ``colour_preamble``.
-            Whether it calls vs-tonemap also decides whether the script
+            Whether it calls vs-placebo also decides whether the script
             guards on that plugin being loaded.
         indexer: Source filter to load the distorted encode with.
 
     Returns:
         The .vpy contents.
     """
-    # Gate the vs-tonemap guard on what the preamble actually emitted: only the
+    # Gate the vs-placebo guard on what the preamble actually emitted: only the
     # PQ and HLG chains call the plugin, and an SDR run must not demand one it
     # never touches. Without the guard a missing plugin raises AttributeError,
     # which is swallowed upstream, so the SSIMULACRA2 column simply comes back
     # empty with nothing said on the terminal.
-    tonemap_guard = _TONEMAP_GUARD if "core.tonemap." in preamble else ""
+    tonemap_guard = _TONEMAP_GUARD if "core.placebo." in preamble else ""
 
     other = next(member for member in IndexerType if member is not indexer)
     display_name = indexer_spec(indexer).display_name
@@ -268,18 +270,13 @@ def _run_vszip_assessment(
     # colour_assumption_notes, since both follow from the probe alone and
     # this function runs once per CRF iteration.
     #
-    # A PQ input that declares no mastering display gives BT2390 no peak
-    # luminance, and it raises rather than guessing. Assume the BT.2100
-    # reference display instead, so the metric is scored rather than dropped.
-    # One decision reaches both clips, since prepare() is one function applied
-    # to each. HLG needs no equivalent: tonemap.HLG defaults its own peak.
+    # The tone curve's static values come from this probe too, through
+    # tonemap_source, and reach both clips: prepare() is one function applied
+    # to each.
     mode = linearisation_mode(info.color_trc)
     absent = missing_colour_tags(info)
-    is_pq = mode is LinearisationMode.PQ
-    mastering_missing = is_pq and missing_mastering_display(info)
-    preamble = colour_preamble(
-        mode, missing=absent, mastering_missing=mastering_missing
-    )
+    tone = None if mode is LinearisationMode.SDR else tonemap_source(info)
+    preamble = colour_preamble(mode, missing=absent, tone=tone)
     log.info("SSIMULACRA2 colour conversion: %s", mode.value)
 
     vpy_content = _build_ssim2_script(

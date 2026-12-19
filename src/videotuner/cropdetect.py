@@ -38,7 +38,7 @@ from .metric_colour import (
     colour_preamble,
     linearisation_mode,
     missing_colour_tags,
-    missing_mastering_display,
+    tonemap_source,
 )
 from .tool_parsers import CROPDETECT_RE
 from .utils import warn_user
@@ -134,9 +134,7 @@ def build_cropdetect_vpy_script(
     preamble = colour_preamble(
         mode,
         missing=missing_colour_tags(info),
-        mastering_missing=(
-            mode is LinearisationMode.PQ and missing_mastering_display(info)
-        ),
+        tone=None if mode is LinearisationMode.SDR else tonemap_source(info),
         target=ColourTarget.CROPDETECT,
     )
     load = indexer_spec(indexer).source_expr(

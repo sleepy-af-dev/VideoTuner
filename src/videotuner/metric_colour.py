@@ -10,11 +10,12 @@ and never reads ``_Primaries``, so an HDR input is linearised through the wrong
 curve and scored in a domain the metric was never fitted for.
 
 This module emits the VapourSynth source that tonemaps a tagged clip and
-hands it to each metric the way it wants it: vszip gets linear RGBS, where
-both of its conversion paths early-return on such a clip - RGBS skips its
-``toRGBS``, and a linear transfer skips its sRGB step - so the pre-converted
-frames reach the metric untouched. VMAF gets the same chain's output encoded
-back to limited-range BT.709 YUV, which is what it was trained on.
+hands it to each metric the way it wants it. An HDR input goes through
+libplacebo (vs-placebo), which returns BT.709 SDR video. VMAF takes that video
+as limited-range YUV, which is what it was trained on. vszip gets it decoded
+to linear RGBS, where both of its conversion paths early-return on such a
+clip - RGBS skips its ``toRGBS``, and a linear transfer skips its sRGB step -
+so the pre-converted frames reach the metric untouched.
 
 Cropdetect is not a metric, but it needs the same thing VMAF does: an HDR
 input carried to SDR by one operator, in its encoded form rather than in
@@ -24,13 +25,16 @@ against is a code value.
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from .constants import SSIM2_ASSUMED_MASTERING_PEAK, SSIM2_NOMINAL_LUMINANCE
+from .constants import ASSUMED_MASTERING_PEAK
 from .encoding_utils import is_hdr_video, is_pq_video
-from .utils import master_display_arg
+from .utils import CHROMATICITY_SCALE, master_display_arg
 
 if TYPE_CHECKING:
     from .media import VideoInfo
@@ -40,7 +44,7 @@ if TYPE_CHECKING:
 #: SSIMULACRA2 and crop detection all share it: neither metric is defined on
 #: HDR, and crop detection needs the same conversion, so an HDR input always
 #: goes through it before any of the three reads it.
-SSIM2_TONEMAP_BACKEND = "vs-tonemap (BT.2390 + BT.2407)"
+SSIM2_TONEMAP_BACKEND = "libplacebo BT.2390 (vs-placebo 2.0.5)"
 
 
 class LinearisationMode(StrEnum):
@@ -64,22 +68,43 @@ class ColourTarget(StrEnum):
     CROPDETECT = "cropdetect"
 
 
-# SSIMULACRA2 takes the front's own output: vszip's two conversion paths both
-# early-return on a linear RGBS clip. VMAF is trained on BT.709 SDR video and
-# reads code values rather than light, so an HDR clip is encoded back the way
-# an SDR deliverable is once the tone curve has run. Range is load-bearing and
-# silent when wrong: the front ends full-range RGBS and this must land
-# limited-range YUV, which is what libvmaf is handed.
+# Each consumer's last step, applied to the SDR video the tonemap returns.
+# The tonemap output says BT.709 in its props (see _tonemap_source), so the
+# transfer and matrix arguments below change nothing; range is load-bearing,
+# since libplacebo keeps the input's range and VMAF wants limited.
 #
 # Only reached for HDR. An SDR clip bound for VMAF is already in the form VMAF
 # wants and returns unconverted, which `colour_preamble` handles before it gets
 # this far.
 #
+# SSIMULACRA2 gets linear light. zimg's BT.1886 assumes a black of 0, but
+# libplacebo encodes with its default 1000:1 contrast, so the decode is the
+# exact inverse of pl_shader_delinearize's BT.1886 branch at v7.387.0:
+# L = a * (max(V, 0) + b) ** 2.4, black 1/1000 of white. zimg's version would
+# make shadows 2.7x too dark at a 10% signal. _Transfer=8 stops vszip from
+# decoding again: std.Expr leaves the props as they were.
+#
 # Cropdetect takes the same encoded SDR video as VMAF, one step shallower:
 # its limit is a code value in 8-bit units, so the depth is part of what
 # --cropdetect-limit means.
+_BT1886_LB = math.pow(0.001, 1 / 2.4)
+_BT1886_A = math.pow(1 - _BT1886_LB, 2.4)
+_BT1886_B = _BT1886_LB / (1 - _BT1886_LB)
+
+_TAIL_NAMES = {
+    ColourTarget.SSIM2: "decode_for_ssim2",
+    ColourTarget.VMAF: "encode_for_vmaf",
+    ColourTarget.CROPDETECT: "encode_for_cropdetect",
+}
+
 _TAILS = {
-    ColourTarget.SSIM2: "    return out",
+    ColourTarget.SSIM2: (
+        '    rgb = core.resize.Bicubic(out, format=vs.RGBS, range_s="full")\n'
+        "    lin = core.std.Expr(\n"
+        f'        rgb, expr="x 0 max {_BT1886_B!r} + 2.4 pow {_BT1886_A!r} *"\n'
+        "    )\n"
+        "    return core.std.SetFrameProps(lin, _Transfer=8)"
+    ),
     ColourTarget.VMAF: (
         "    return core.resize.Bicubic(out, format=vs.YUV420P10,\n"
         '                               transfer_s="709", matrix_s="709",\n'
@@ -91,6 +116,11 @@ _TAILS = {
         '                               range_s="limited")'
     ),
 }
+
+
+def _tail_source(target: ColourTarget) -> str:
+    """Emit the function that takes tonemapped frames to ``target``."""
+    return f"def {_TAIL_NAMES[target]}(out):\n{_TAILS[target]}\n"
 
 
 def linearisation_mode(color_trc: str | None) -> LinearisationMode:
@@ -132,30 +162,98 @@ def missing_colour_tags(info: VideoInfo) -> list[str]:
     return absent
 
 
-def missing_mastering_display(info: VideoInfo) -> bool:
-    """Say whether the probe declares no usable mastering display.
+class PeakOrigin(StrEnum):
+    """Where the source peak handed to the tone curve comes from."""
 
-    The lossless reference takes its metadata from x265, which writes it
-    from this probe. So when the probe yields no ``--master-display``
-    argument the reference carries no mastering display properties, and
-    ``tonemap.BT2390`` has no peak luminance to build its curve from.
+    MASTERING = "mastering display"
+    MAXCLL = "MaxCLL"
+    ASSUMED = "assumed"
+    HLG = "HLG reference display"
 
-    A profile that names ``master-display`` in its own settings supplies its
-    own value, so that profile's encodes carry one whether or not the probe
-    did. Assuming a peak still covers both clips, since ``BT2390`` takes an
-    explicit ``src_max`` over whatever the properties hold.
+
+@dataclass(frozen=True)
+class ToneSource:
+    """The static HDR values the tone curve is given, from the probe.
+
+    Attributes:
+        peak: Source peak luminance in cd/m2, passed as ``src_max``.
+        black: Mastering display black in cd/m2, passed as ``src_min``, or
+            None to leave libplacebo's default.
+        primaries: Mastering display chromaticities as (x, y) pairs in the
+            order red, green, blue, white point, or None when the probe has
+            none. libplacebo then assumes Display P3.
+        origin: Which rule chose ``peak``.
+    """
+
+    peak: float
+    black: float | None
+    primaries: tuple[tuple[float, float], ...] | None
+    origin: PeakOrigin
+
+
+# The --master-display string master_display_arg builds: chromaticities in
+# 0.00002 units, green first, and luminance in 0.0001 cd/m2 units.
+_X265_MASTER_DISPLAY_RE = re.compile(
+    r"G\((\d+),(\d+)\)B\((\d+),(\d+)\)R\((\d+),(\d+)\)"
+    + r"WP\((\d+),(\d+)\)L\((\d+),(\d+)\)"
+)
+
+
+def _light_level(value: str | None) -> float | None:
+    """Read a probed light level such as ``"1000 cd/m2"``; None if not above 0."""
+    match = re.match(r"\s*(\d+(?:\.\d+)?)", value or "")
+    level = float(match.group(1)) if match else 0.0
+    return level if level > 0 else None
+
+
+def tonemap_source(info: VideoInfo) -> ToneSource:
+    """Choose the static HDR values the tone curve is given for an input.
+
+    Every clip of a run, the reference and each encode, gets these values in
+    place of its own metadata, so a profile that overrides ``master-display``
+    or ``max-cll`` cannot give its encodes a different curve. They are
+    passed as arguments because vs-placebo reads the luminance props as
+    floats, and an integer prop reads as 0.
+
+    The mastering display comes from ``master_display_arg``, the same gate
+    that decides what the reference encode carries. For PQ the peak is the
+    mastering display peak, then MaxCLL, then an assumed 1000 cd/m2. A
+    mastering peak of 0, or a black at or above the peak, counts as absent.
+    HLG always uses 1000 cd/m2: libplacebo would otherwise build its curve
+    from whatever MaxCLL or mastering peak an HLG input carries.
 
     Args:
         info: Probed metadata for the input.
 
     Returns:
-        True when the mastering display metadata is absent or unparseable.
+        The values to emit into the tonemap call.
     """
+    primaries: tuple[tuple[float, float], ...] | None = None
+    peak: float | None = None
+    black: float | None = None
     arg = master_display_arg(
         info.mastering_display_color_primaries,
         info.mastering_display_luminance,
     )
-    return arg is None
+    match = _X265_MASTER_DISPLAY_RE.fullmatch(arg or "")
+    if match:
+        gx, gy, bx, by, rx, ry, wx, wy, lmax, lmin = (int(g) for g in match.groups())
+        primaries = tuple(
+            (x / CHROMATICITY_SCALE, y / CHROMATICITY_SCALE)
+            for x, y in ((rx, ry), (gx, gy), (bx, by), (wx, wy))
+        )
+        if 0 <= lmin < lmax:
+            peak = lmax / 10000
+            black = lmin / 10000 if lmin > 0 else None
+
+    if linearisation_mode(info.color_trc) is LinearisationMode.HLG:
+        return ToneSource(ASSUMED_MASTERING_PEAK, None, primaries, PeakOrigin.HLG)
+    if peak is not None:
+        return ToneSource(peak, black, primaries, PeakOrigin.MASTERING)
+    cll = _light_level(info.maximum_content_light_level)
+    if cll is not None:
+        return ToneSource(cll, None, primaries, PeakOrigin.MAXCLL)
+    return ToneSource(ASSUMED_MASTERING_PEAK, None, primaries, PeakOrigin.ASSUMED)
 
 
 # Written only for the tags a partially- or un-tagged input actually omits.
@@ -181,61 +279,62 @@ _FALLBACK_VALUES: dict[LinearisationMode, dict[str, int]] = {
 }
 
 
-def _pq_chain(*, assumed_peak: int | None) -> str:
-    """Emit the PQ conversion, optionally assuming a mastering display.
+def _tonemap_source(tone: ToneSource, src_csp: int) -> list[str]:
+    """Emit the body of ``tonemap(clip)`` after any fallback tags.
 
-    Args:
-        assumed_peak: Peak luminance in cd/m2 to hand the tone curve, or
-            None to let it read the mastering display properties.
-
-    Returns:
-        The body of ``prepare`` for a PQ input.
+    Dynamic metadata is dropped so that base layers are compared: the
+    Dolby Vision RPU (which vs-placebo reads in every mode), and all static
+    props, which ``tone`` replaces. Peak detection is off because it makes a
+    frame's curve depend on the frames before it. vs-placebo copies the
+    input's props onto its output, so the last step states what the output
+    really is; its range already follows the input's.
     """
-    bounds = "" if assumed_peak is None else f"src_max={assumed_peak}, src_min=0, "
-    return f"""\
-    lin = core.resize.Bicubic(clip, format=vs.RGBS, transfer_s="linear",
-                              primaries_s="2020", range_s="full",
-                              nominal_luminance={SSIM2_NOMINAL_LUMINANCE})
-    lin = core.tonemap.BT2390(
-        lin, {bounds}nominal_luminance={SSIM2_NOMINAL_LUMINANCE}
-    )
-    out = core.tonemap.BT2407(lin)"""
+    lines = [
+        "    clip = core.std.RemoveFrameProps(clip, props=[",
+        '        "DolbyVisionRPU", "MasteringDisplay*", "ContentLightLevel*"])',
+    ]
+    if tone.primaries is not None:
+        (rx, ry), (gx, gy), (bx, by), (wx, wy) = tone.primaries
+        lines += [
+            "    clip = core.std.SetFrameProps(",
+            f"        clip, MasteringDisplayPrimariesX=[{rx!r}, {gx!r}, {bx!r}],",
+            f"        MasteringDisplayPrimariesY=[{ry!r}, {gy!r}, {by!r}],",
+            f"        MasteringDisplayWhitePointX={wx!r},",
+            f"        MasteringDisplayWhitePointY={wy!r})",
+        ]
+    black = "" if tone.black is None else f" src_min={tone.black!r},"
+    lines += [
+        "    clip = core.resize.Bicubic(clip, format=vs.YUV444P16)",
+        "    out = core.placebo.Tonemap(",
+        f"        clip, src_csp={src_csp}, dst_csp=0,"
+        + f" src_max={float(tone.peak)!r},{black}",
+        "        dynamic_peak_detection=False, metadata=2,",
+        '        tone_mapping_function_s="bt2390")',
+        "    return core.std.SetFrameProps(out, _Matrix=1, _Transfer=1, _Primaries=1)",
+    ]
+    return lines
 
-
-# The signal must reach tonemap.HLG still HLG-encoded. The OOTF applies one
-# scalar derived from scene luminance to all three channels together, which a
-# per-channel transfer conversion cannot reproduce: zimg's own std-b67 raises
-# each channel separately and is 76% too bright on saturated blue.
-_HLG_CHAIN = f"""\
-    sig = core.resize.Bicubic(clip, format=vs.RGBS, transfer_s="std-b67",
-                              primaries_s="2020", range_s="full")
-    lin = core.tonemap.HLG(sig, nominal_luminance={SSIM2_NOMINAL_LUMINANCE})
-    lin = core.tonemap.BT2390(lin, nominal_luminance={SSIM2_NOMINAL_LUMINANCE})
-    out = core.tonemap.BT2407(lin)"""
 
 _SDR_CHAIN = """\
     out = core.resize.Bicubic(clip, format=vs.RGBS, transfer_s="linear",
                               primaries_s="709", range_s="full")"""
-
-# PQ is built by _pq_chain instead, since it varies with whether the mastering
-# display properties will be there for the tone curve to read.
-_CHAINS = {
-    LinearisationMode.HLG: _HLG_CHAIN,
-    LinearisationMode.SDR: _SDR_CHAIN,
-}
 
 
 def colour_preamble(
     mode: LinearisationMode,
     *,
     missing: Sequence[str],
-    mastering_missing: bool = False,
+    tone: ToneSource | None = None,
     target: ColourTarget = ColourTarget.SSIM2,
 ) -> str:
     """Emit the VapourSynth source defining ``prepare(clip)``.
 
-    ``prepare`` converts a tagged clip to linear light in BT.709 primaries,
-    full-range RGBS, tonemapping first when the input is HDR.
+    ``prepare`` converts a tagged clip to what ``target`` wants. For an HDR
+    input the source also defines ``tonemap(clip)`` and the target's tail
+    function (``decode_for_ssim2``, ``encode_for_vmaf`` or
+    ``encode_for_cropdetect``), and ``prepare`` is the tail applied to
+    ``tonemap``. A combined pass calls those directly, so that both metrics
+    share one tonemap.
 
     Only the output side of each conversion is stated. The input transfer,
     primaries, matrix and range come from the frame properties, which the
@@ -243,32 +342,24 @@ def colour_preamble(
     arguments as fallbacks for an absent property, so passing them on a tagged
     clip would have no effect.
 
-    ``src_min`` and ``src_max`` are not passed to ``BT2390`` while the
-    mastering display properties carry them - from the input for PQ, written
-    by ``tonemap.HLG`` for HLG. Supplying them by hand defeats the plugin's
-    contract check, which is what catches a mis-wired chain. They are passed
-    only when ``mastering_missing`` says the properties will not be there,
-    where the alternative is the filter raising and the metric being dropped.
-
     Args:
         mode: Which conversion the input's transfer requires.
         missing: Tag names to write a fallback value for, from
             ``missing_colour_tags``. A tag that is present is left alone;
             only the ones actually absent get overwritten. Empty means the
             input is fully tagged, and no ``SetFrameProps`` call is emitted.
-        mastering_missing: True when the clips will carry no mastering
-            display metadata, from ``missing_mastering_display``. A PQ input
-            then hands the tone curve an assumed peak and a black of 0,
-            which it would otherwise raise for want of. Ignored for HLG,
-            whose peak the plugin already defaults, and for SDR, which never
-            tonemaps.
+        tone: The static HDR values from ``tonemap_source``. Required for
+            PQ and HLG; ignored for SDR, which never tonemaps.
         target: Which consumer the frames are for. All three share the
-            tonemapping front; SSIMULACRA2 takes its linear RGBS output
-            directly, VMAF has it encoded to limited-range BT.709 YUV at 10
-            bits, and cropdetect takes the same at 8 bits.
+            tonemapping front; SSIMULACRA2 has it decoded to linear RGBS,
+            VMAF takes it as limited-range BT.709 YUV at 10 bits, and
+            cropdetect takes the same at 8 bits.
 
     Returns:
         Python source defining ``prepare(clip)``, for embedding in a .vpy.
+
+    Raises:
+        ValueError: If ``mode`` is PQ or HLG and ``tone`` is None.
     """
     # The emitted docstring describes what this particular chain does, since a
     # reader meets it in a generated .vpy with no other context.
@@ -282,15 +373,33 @@ def colour_preamble(
         summary = "Tonemap an HDR clip to 8-bit SDR for crop detection."
     else:
         summary = "Convert a tagged clip to linear RGBS, tonemapping HDR first."
-    lines = [
-        "def prepare(clip):",
-        f'    """{summary}"""',
-    ]
+    tags: list[str] = []
     if missing:
         values = _FALLBACK_VALUES[mode]
         assigns = ", ".join(f"{_TAG_PROPS[tag]}={values[tag]}" for tag in missing)
-        lines.append(f"    clip = core.std.SetFrameProps(clip, {assigns})")
-    if mode is LinearisationMode.SDR and target is ColourTarget.VMAF:
+        tags.append(f"    clip = core.std.SetFrameProps(clip, {assigns})")
+
+    if mode is not LinearisationMode.SDR:
+        if tone is None:
+            raise ValueError("An HDR input needs the tonemap_source values")
+        src_csp = 1 if mode is LinearisationMode.PQ else 2
+        lines = [
+            "def tonemap(clip):",
+            '    """Tonemap an HDR clip to BT.709 SDR video with libplacebo."""',
+            *tags,
+            *_tonemap_source(tone, src_csp),
+            "",
+            "",
+            _tail_source(target),
+            "",
+            "def prepare(clip):",
+            f'    """{summary}"""',
+            f"    return {_TAIL_NAMES[target]}(tonemap(clip))",
+        ]
+        return "\n".join(lines) + "\n"
+
+    lines = ["def prepare(clip):", f'    """{summary}"""', *tags]
+    if target is ColourTarget.VMAF:
         # Nothing to do. VMAF reads code values, and its models were fitted on
         # SDR video in its native encoded form, so the frames it wants are the
         # ones already on disk. Converting to linear RGB and back would
@@ -309,7 +418,7 @@ def colour_preamble(
         lines.append("    return clip")
         return "\n".join(lines) + "\n"
 
-    if mode is LinearisationMode.SDR and target is ColourTarget.CROPDETECT:
+    if target is ColourTarget.CROPDETECT:
         # Nothing to tonemap, but the depth still has to drop. cropdetect's
         # limit is a code value: the default 24 is 24/255, so handing it a
         # 10-bit clip reinterprets the flag by a factor of four. ffmpeg did
@@ -320,30 +429,25 @@ def colour_preamble(
         lines.append("    return core.resize.Bicubic(clip, format=vs.YUV420P8)")
         return "\n".join(lines) + "\n"
 
-    if mode is LinearisationMode.PQ:
-        peak = SSIM2_ASSUMED_MASTERING_PEAK if mastering_missing else None
-        lines.append(_pq_chain(assumed_peak=peak))
-    else:
-        lines.append(_CHAINS[mode])
-    lines.append(_TAILS[target])
+    lines.append(_SDR_CHAIN)
+    lines.append("    return out")
     return "\n".join(lines) + "\n"
 
 
 def vmaf_encode_source() -> str:
-    """Emit ``encode_for_vmaf(out)``, the step VMAF adds to the chain.
+    """Emit ``encode_for_vmaf(out)``, the step VMAF adds to the tonemap.
 
-    When both metrics are scored in one pass, VMAF takes the frames
-    SSIMULACRA2's ``prepare`` produced and encodes them back to SDR video
-    itself. The body is the VMAF target's own tail, so both paths run one
+    When both metrics are scored in one pass, both take the frames
+    ``tonemap`` produced: SSIMULACRA2 through ``decode_for_ssim2`` and VMAF
+    through this. It is the VMAF target's own tail, so both paths run one
     definition of that step and cannot drift apart.
 
-    Only an HDR input reaches this. An SDR clip goes to VMAF unconverted, so
-    its VMAF frames are not SSIMULACRA2's plus a step.
+    Only an HDR input reaches this. An SDR clip goes to VMAF unconverted.
 
     Returns:
         Python source defining ``encode_for_vmaf(out)``, for a .vpy.
     """
-    return "def encode_for_vmaf(out):\n" + _TAILS[ColourTarget.VMAF] + "\n"
+    return _tail_source(ColourTarget.VMAF)
 
 
 def colour_assumption_notes(info: VideoInfo) -> list[str]:
@@ -376,12 +480,15 @@ def colour_assumption_notes(info: VideoInfo) -> list[str]:
             + "ends the black bars, changing every encode's dimensions."
         )
 
-    # HLG needs no equivalent: tonemap.HLG defaults its own peak and writes
-    # the properties BT2390 then reads.
-    if mode is LinearisationMode.PQ and missing_mastering_display(info):
+    # HLG needs no equivalent: its 1000 cd/m2 is the format's reference
+    # display, not a guess about this input.
+    if (
+        mode is LinearisationMode.PQ
+        and tonemap_source(info).origin is PeakOrigin.ASSUMED
+    ):
         notes.append(
-            "Input declares no mastering display; assuming a "
-            + f"{SSIM2_ASSUMED_MASTERING_PEAK} cd/m2 peak for VMAF, "
+            "Input declares no mastering display peak or MaxCLL; assuming a "
+            + f"{ASSUMED_MASTERING_PEAK:g} cd/m2 peak for VMAF, "
             + "SSIMULACRA2 and crop detection. Scores stay comparable "
             + "between encodes of this input, but not against one that "
             + "declares its own peak, and a wrong peak also shifts where "

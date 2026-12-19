@@ -217,8 +217,8 @@ class TestScript:
 
     def test_a_pq_input_tonemaps(self) -> None:
         src = _script(_PQ)
-        assert "core.tonemap.BT2390(" in src
-        assert "core.tonemap.BT2407(" in src
+        assert "core.placebo.Tonemap(" in src
+        assert "return encode_for_cropdetect(tonemap(clip))" in src
 
     def test_it_trims_then_selects(self) -> None:
         # Selecting first and trimming second would pick different frames.

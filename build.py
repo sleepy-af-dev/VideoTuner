@@ -96,7 +96,7 @@ CHECKSUMS = {
     # The VS installer script fetches and executes this bootstrap from a
     # mutable endpoint; patch_vs_installer verifies it before execution. When
     # PyPI updates the bootstrap, this pin fails the build until refreshed.
-    "get_pip": "356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98",
+    "get_pip": "5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f",
     "x264": "e79043b415030e189bbfaba4a33b83fdebb0000876fe25a3a306b0da98782c49",
     "x265": "53c2da979f2b66204b7bfbd7074356a59ee7bac14bffa3d3ad5cbff066e19200",
     "ffms2": "e867a3df7262865107df40f230f5b8e1455905eba9b8852e6f35b1227537caeb",

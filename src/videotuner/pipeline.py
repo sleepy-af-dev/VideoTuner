@@ -505,8 +505,11 @@ def _run_pipeline_body(
     # assessment-only run has no encode at all.
     if (crop_detect or args.vmaf or args.ssim2) and is_hdr_video(info.color_trc):
         vs_env = VapourSynthEnv.from_args(args.vs_dir, args.vs_plugin_dir, repo_root)
-        with display.stage("Checking the Vulkan driver for HDR tonemapping"):
+        with display.stage(
+            "Checking the Vulkan driver for HDR tonemapping"
+        ) as vulkan_stage:
             vulkan_message = check_vulkan_tonemap(vs_env)
+            vulkan_stage.show_done = vulkan_message is None
         if vulkan_message:
             display.console.print(f"\n[bold red]Error:[/bold red] {vulkan_message}\n")
             log.error(vulkan_message)

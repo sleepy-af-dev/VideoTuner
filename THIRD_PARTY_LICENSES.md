@@ -10,7 +10,7 @@ VideoTuner bundles the following third-party software components. This document 
 | x265 Patman's Mod | GPL-2.0-or-later | <https://github.com/Patman86/x265-Mod-by-Patman> |
 | VapourSynth | LGPL-2.1-or-later | <https://github.com/vapoursynth/vapoursynth> |
 | vapoursynth-zip | MIT | <https://github.com/dnjulek/vapoursynth-zip> |
-| vs-tonemap | MIT + Apache-2.0 + BSL-1.0 | <https://github.com/sleepy-af-dev/vs-tonemap> |
+| vs-placebo (with libplacebo) | LGPL-2.1 | <https://github.com/Lypheo/vs-placebo> |
 | FFMS2 | GPL-3.0 (binary) | <https://github.com/FFMS/ffms2> |
 | LSMASHSource | ISC + LGPL-2.1 | <https://github.com/HomeOfAviSynthPlusEvolution/L-SMASH-Works> |
 | L-SMASH | ISC | <https://github.com/l-smash/l-smash> |
@@ -74,21 +74,37 @@ Full license text: [licenses/MIT.txt](licenses/MIT.txt)
 
 ---
 
-## vs-tonemap
+## vs-placebo
 
-**Location:** `vapoursynth-portable/vs-plugins/vs-tonemap/vs-tonemap.dll`, with `LICENSE` and `NOTICE` alongside\
-**License:** MIT License, statically linking Google Highway (Apache-2.0) and SLEEF (Boost Software License 1.0)\
-**Copyright:** Copyright (c) 2026 sleepy-af-dev
+**Location:** `vapoursynth-portable/vs-plugins/vs-placebo/libvs_placebo.dll`\
+**License:** GNU Lesser General Public License v2.1, with libplacebo under LGPL-2.1-or-later\
+**Copyright:** Copyright (C) the vs-placebo and libplacebo contributors
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+This library is free software; you can redistribute it and/or modify it under the terms of the GNU Lesser General Public License as published by the Free Software Foundation, version 2.1.
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+The DLL is the unmodified build published on PyPI as `vs_placebo-2.0.5-py3-none-win_amd64.whl`. Its corresponding source is:
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- vs-placebo tag `2.0.5`, commit `e965afc70167b27924585737477fcd587942824d`: <https://github.com/Lypheo/vs-placebo>
+- libplacebo tag `v7.387.0`, with its submodules: <https://github.com/haasn/libplacebo>
+- libp2p commit `f50288b0c8db2cb14bb98fc25a5f056609d03652`: <https://github.com/sekrit-twc/libp2p>
 
-The plugin directory ships complete rather than as a bare DLL: `LICENSE` and `NOTICE` sit beside `vs-tonemap.dll`. The `NOTICE` carries the attribution that section 4 of the Apache License 2.0 requires a redistributor to pass on, and includes the full text of both that licence and the Boost Software License 1.0.
+The source package on PyPI does not contain libplacebo, so use the tags above.
 
-Full license text: [licenses/MIT.txt](licenses/MIT.txt)
+The DLL also links these components statically. The upstream build takes them from MSYS2 packages without pinning their versions; the versions listed are the ones recorded inside the DLL.
+
+| Component | Version | License |
+| --------- | ------- | ------- |
+| glslang | 16.6.0 | BSD-3-Clause, BSD-2-Clause, MIT, Apache-2.0 |
+| shaderc | unknown | Apache-2.0 |
+| SPIRV-Tools | unknown | Apache-2.0 |
+| Little CMS | 2.20 | MIT |
+| libdovi | unknown | MIT |
+| libp2p | `f50288b` | WTFPL |
+| fast_float | unknown | BSL-1.0 (one of Apache-2.0, MIT or BSL-1.0) |
+| MinGW-w64 runtime and winpthreads | unknown | MinGW-w64 runtime licence, MIT |
+| Rust standard library and 16 crates used by libdovi | Rust 1.97.0 | MIT (each is also offered under other licences) |
+
+Full license texts: [licenses/LGPL-2.1.txt](licenses/LGPL-2.1.txt) and [licenses/vs-placebo-NOTICE.txt](licenses/vs-placebo-NOTICE.txt), which holds the upstream licence text of every component above except fast_float.
 
 ---
 

@@ -27,7 +27,7 @@ from .metric_colour import (
     colour_preamble,
     linearisation_mode,
     missing_colour_tags,
-    missing_mastering_display,
+    tonemap_source,
     vmaf_encode_source,
 )
 
@@ -68,7 +68,7 @@ def build_vmaf_vpy_script(
         ValueError: If ``ssim2_scores`` is given for an SDR input.
     """
     mode = linearisation_mode(info.color_trc)
-    is_pq = mode is LinearisationMode.PQ
+    tone = None if mode is LinearisationMode.SDR else tonemap_source(info)
     spec = indexer_spec(indexer)
     dis_expr = spec.source_expr(str(dis_path.resolve()), str(dis_cache))
 
@@ -78,21 +78,17 @@ def build_vmaf_vpy_script(
                 "Only an HDR input can score both metrics in one pass: an SDR "
                 + "clip goes to VMAF unconverted, not as SSIMULACRA2's frames"
             )
-        preamble = colour_preamble(
-            mode,
-            missing=missing_colour_tags(info),
-            mastering_missing=is_pq and missing_mastering_display(info),
-        )
+        preamble = colour_preamble(mode, missing=missing_colour_tags(info), tone=tone)
         return f"""{ref_script}
 
 {preamble}
 {vmaf_encode_source()}
-ref = prepare(sampled)
-dis = prepare({dis_expr})
+ref = tonemap(sampled)
+dis = tonemap({dis_expr})
 
-# One tonemapping pass for both metrics: SSIMULACRA2 scores the linear pair,
-# and VMAF takes the same frames encoded back to SDR video.
-ssim2 = ref.vszip.SSIMULACRA2(dis)
+# One tonemapping pass for both metrics: SSIMULACRA2 scores the pair decoded
+# to linear light, and VMAF takes the same SDR video as YUV.
+ssim2 = decode_for_ssim2(ref).vszip.SSIMULACRA2(decode_for_ssim2(dis))
 
 # vspipe cannot carry a frame property out of a two-track mkv, so each score
 # is written to a file as its frame goes to ffmpeg.
@@ -118,7 +114,7 @@ encode_for_vmaf(dis).set_output(1)
     preamble = colour_preamble(
         mode,
         missing=missing_colour_tags(info),
-        mastering_missing=is_pq and missing_mastering_display(info),
+        tone=tone,
         target=ColourTarget.VMAF,
     )
 

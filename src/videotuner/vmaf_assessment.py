@@ -659,9 +659,9 @@ def run_vmaf(
 
     # The reference frames are selected from the source by the sampling script
     # and the distorted encode is loaded by the selected indexer. Both are
-    # tonemapped by vs-tonemap and piped down one vspipe process as two tracks
-    # in a matroska stream; ffmpeg reads them back off pipe:0 as [0:v:0] and
-    # [0:v:1].
+    # tonemapped by libplacebo (vs-placebo) and piped down one vspipe process
+    # as two tracks in a matroska stream; ffmpeg reads them back off pipe:0 as
+    # [0:v:0] and [0:v:1].
     #
     # The distorted index is named beside the encode it describes, so in
     # shared-sampling mode SSIMULACRA2 reads the very same file rather than

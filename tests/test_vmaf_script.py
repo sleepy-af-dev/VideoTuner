@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_metric_colour import requires_placebo
 from videotuner.encoding_utils import (
     IndexerType,
     SampledSource,
@@ -20,14 +21,12 @@ from videotuner.metric_colour import (
     ColourTarget,
     LinearisationMode,
     colour_preamble,
+    tonemap_source,
     vmaf_encode_source,
 )
 from videotuner.vmaf_script import build_vmaf_vpy_script, read_ssim2_scores
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-VS_DIR = REPO_ROOT / "vapoursynth-portable"
-VS_PYTHON = VS_DIR / "python.exe"
-VS_PLUGINS = VS_DIR / "vs-plugins"
 
 # Sampling that keeps two frames out of every twelve, so the reference is a
 # selection rather than the whole clip.
@@ -169,8 +168,8 @@ def test_an_sdr_input_does_not_tonemap() -> None:
 
 def test_a_pq_input_tonemaps() -> None:
     src = _script(_PQ)
-    assert "core.tonemap.BT2390(" in src
-    assert "core.tonemap.BT2407(" in src
+    assert "core.placebo.Tonemap(" in src
+    assert "return encode_for_vmaf(tonemap(clip))" in src
 
 
 def test_the_script_targets_vmaf_not_ssim2() -> None:
@@ -211,12 +210,15 @@ def test_the_combined_script_is_valid_python(info: VideoInfo) -> None:
     _ = compile(_combined(info), "vmaf.vpy", "exec")
 
 
-def test_the_combined_script_prepares_both_clips_for_ssim2() -> None:
-    # SSIMULACRA2 scores linear light, so prepare() is its chain, not VMAF's.
+def test_the_combined_script_tonemaps_once_and_decodes_for_ssim2() -> None:
+    # Both metrics share one tonemap(); SSIMULACRA2 scores the pair decoded
+    # to linear light.
     src = _combined(_PQ)
-    assert colour_preamble(LinearisationMode.PQ, missing=[]) in src
-    assert "ref = prepare(sampled)" in src
-    assert "ssim2 = ref.vszip.SSIMULACRA2(dis)" in src
+    tone = tonemap_source(_PQ)
+    assert colour_preamble(LinearisationMode.PQ, missing=[], tone=tone) in src
+    assert "ref = tonemap(sampled)" in src
+    ssim2 = "ssim2 = decode_for_ssim2(ref).vszip.SSIMULACRA2(decode_for_ssim2(dis))"
+    assert ssim2 in src
 
 
 def test_vmaf_takes_the_same_frames_encoded_back() -> None:
@@ -224,12 +226,15 @@ def test_vmaf_takes_the_same_frames_encoded_back() -> None:
     assert vmaf_encode_source() in src
     assert "vref = encode_for_vmaf(ref)" in src
     assert "encode_for_vmaf(dis).set_output(1)" in src
-    # VMAF's own chain is not emitted beside it: one prepare, one tonemap.
+    # VMAF's own chain is not emitted beside it: one tonemap for both.
     vmaf_chain = colour_preamble(
-        LinearisationMode.PQ, missing=[], target=ColourTarget.VMAF
+        LinearisationMode.PQ,
+        missing=[],
+        tone=tonemap_source(_PQ),
+        target=ColourTarget.VMAF,
     )
     assert vmaf_chain not in src
-    assert src.count("core.tonemap.BT2390(") == 1
+    assert src.count("core.placebo.Tonemap(") == 1
 
 
 def test_the_score_callback_rides_on_output_zero() -> None:
@@ -311,11 +316,6 @@ def test_a_missing_scores_file_is_an_error(tmp_path: Path) -> None:
         _ = read_ssim2_scores(tmp_path / "ssim2.txt")
 
 
-requires_vapoursynth = pytest.mark.skipif(
-    not VS_PYTHON.exists() or not VS_PLUGINS.exists(),
-    reason="vapoursynth-portable is not provisioned; run tools/update_vs.py",
-)
-
 requires_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None,
     reason="ffmpeg is not on PATH",
@@ -344,7 +344,7 @@ def _vspipe_outputs(script: Path) -> list[dict[str, str]]:
     return outputs
 
 
-@requires_vapoursynth
+@requires_placebo
 @requires_ffmpeg
 def test_the_pair_vspipe_writes_is_the_converted_one(tmp_path: Path) -> None:
     # The only claim the string tests above cannot make: that re-registering

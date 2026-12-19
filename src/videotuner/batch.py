@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .constants import JOB_FOLDER_MIN_CHARS
 from .encoder_type import EncoderType
-from .encoding_utils import is_hdr_video
+from .encoding_utils import VapourSynthEnv, check_vulkan_tonemap, is_hdr_video
 from .media import InvalidVideoFileError, parse_video_info
 from .pipeline_cli import PipelineArgs, build_arg_parser, validate_args
 from .pipeline_display import display_batch_summary
@@ -82,13 +82,24 @@ def _prescan(
     display: PipelineDisplay,
     x264_profile_names: list[str],
     ffprobe_bin: str,
+    tonemap_env: VapourSynthEnv | None = None,
 ) -> None:
     """Warn up front about files that cannot succeed with these settings.
 
     Warns rather than aborts: the point of finding out at minute zero is to
     decide whether to let the rest of the batch run, and usually you will.
+
+    Args:
+        videos: The batch's inputs.
+        display: Where the warnings go.
+        x264_profile_names: Profiles that cannot carry HDR10 metadata.
+        ffprobe_bin: ffprobe to probe with.
+        tonemap_env: The VapourSynth environment, when the settings tonemap
+            an HDR input (crop detection or a metric is on). The Vulkan check
+            then runs once if any input is HDR.
     """
     problems: list[str] = []
+    hdr: list[str] = []
     for video in videos:
         try:
             # log_hdr_metadata=False: the job that runs this file logs its own
@@ -99,18 +110,31 @@ def _prescan(
         except InvalidVideoFileError as e:
             problems.append(f"{video.name}: {e}")
             continue
+        if is_hdr_video(info.color_trc):
+            hdr.append(video.name)
         if x264_profile_names and is_hdr_video(info.color_trc):
             profiles = ", ".join(x264_profile_names)
             reason = "HDR source, but x264 cannot carry HDR10 metadata"
             problems.append(f"{video.name}: {reason} (profile(s): {profiles})")
 
+    vulkan_message = None
+    if hdr and tonemap_env is not None:
+        vulkan_message = check_vulkan_tonemap(tonemap_env)
+        if vulkan_message:
+            reason = "HDR source, but no Vulkan driver could tonemap it"
+            problems.extend(f"{name}: {reason}" for name in hdr)
+
     if not problems:
         return
 
-    headline = f"⚠ {len(problems)} of {len(videos)} file(s) are expected to fail:"
+    # One file can have more than one problem.
+    failing = len({problem.partition(": ")[0] for problem in problems})
+    headline = f"⚠ {failing} of {len(videos)} file(s) are expected to fail:"
     display.console.print(f"[bold yellow]{headline}[/bold yellow]")
     for problem in problems:
         display.console.print(f"[yellow]  {problem}[/yellow]")
+    if vulkan_message:
+        display.console.print(f"[yellow]{vulkan_message}[/yellow]")
     display.console.print("[yellow]The remaining files will still run.[/yellow]")
     display.console.print()
 
@@ -201,7 +225,13 @@ def run_batch(
         )
         display.console.print()
 
-        _prescan(videos, display, x264_profile_names, args.ffprobe_bin)
+        tonemaps = bool(args.crop_detect or args.vmaf or args.ssim2)
+        tonemap_env = (
+            VapourSynthEnv.from_args(args.vs_dir, args.vs_plugin_dir, repo_root)
+            if tonemaps
+            else None
+        )
+        _prescan(videos, display, x264_profile_names, args.ffprobe_bin, tonemap_env)
 
         results: list[JobResult] = []
         # --carry-crf: the CRF the previous job settled on, used as the next

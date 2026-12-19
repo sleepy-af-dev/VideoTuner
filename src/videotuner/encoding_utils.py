@@ -656,6 +656,69 @@ def check_vspipe_runtime() -> str | None:
     return vspipe_missing_runtime_message(proc.returncode)
 
 
+# One 16x16 PQ frame through the tonemap. Its raw YUV444P16 output is
+# 16 * 16 * 3 planes * 2 bytes.
+_VULKAN_PROBE_SCRIPT = """\
+import vapoursynth as vs
+core = vs.core
+clip = core.std.BlankClip(format=vs.YUV444P16, width=16, height=16, length=1)
+clip = core.std.SetFrameProps(clip, _Transfer=16, _Primaries=9, _Matrix=9)
+core.placebo.Tonemap(clip, src_csp=1, dst_csp=0, src_max=1000.0).set_output()
+"""
+_VULKAN_PROBE_BYTES = 16 * 16 * 3 * 2
+
+VULKAN_DRIVER_MESSAGE = (
+    "An HDR input is tonemapped with libplacebo, which needs a working Vulkan "
+    + "driver, and none could render a frame here. Install or update your "
+    + "graphics driver. On a machine without a GPU, install a software "
+    + "driver: see 'HDR input needs a Vulkan driver' in README.md."
+)
+
+
+def check_vulkan_tonemap(vs_env: VapourSynthEnv) -> str | None:
+    """Render one frame through vs-placebo; return guided text if that fails.
+
+    Without a Vulkan device the plugin still loads and the filter is still
+    created; the process then crashes on the first frame, or returns no frame
+    at all. So only a rendered frame of the right size counts as success, and
+    any other outcome fails the check, whatever the exit code or message.
+
+    Args:
+        vs_env: The VapourSynth environment the assessments will run in.
+
+    Returns:
+        None when a frame rendered, otherwise the text to show the user.
+    """
+    dll = vs_env.vs_plugin_dir / "vs-placebo" / "libvs_placebo.dll"
+    if not dll.exists():
+        return f"vs-placebo is not installed at {dll}. Run tools/update_vs.py."
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "vulkan_probe.vpy"
+        _ = script.write_text(_VULKAN_PROBE_SCRIPT, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [str(vs_env.vspipe_bin), str(script), "-"],
+                capture_output=True,
+                timeout=120,
+                env=vs_env.build_env(),
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            logging.getLogger(__name__).error(
+                "Vulkan check could not run vspipe: %s", e
+            )
+            return VULKAN_DRIVER_MESSAGE
+    if proc.returncode == 0 and len(proc.stdout) == _VULKAN_PROBE_BYTES:
+        return None
+    logging.getLogger(__name__).error(
+        "Vulkan check failed: vspipe exit %d, %d bytes of output, stderr:\n%s",
+        proc.returncode,
+        len(proc.stdout),
+        proc.stderr.decode("utf-8", errors="replace").strip(),
+    )
+    return VULKAN_DRIVER_MESSAGE
+
+
 @dataclass(frozen=True)
 class EncoderPaths:
     """Resolved paths to all encoding tools (encoder binary + VapourSynth).

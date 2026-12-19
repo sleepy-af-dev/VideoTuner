@@ -15,6 +15,7 @@ from videotuner.encoder_type import EncoderType
 from videotuner.encoding_utils import (
     HDR_TRANSFER_CHARACTERISTICS,
     VS_PACKAGE_SUBDIR,
+    VULKAN_DRIVER_MESSAGE,
     CropValues,
     EncoderPaths,
     IndexerType,
@@ -27,6 +28,7 @@ from videotuner.encoding_utils import (
     build_x264_command,
     build_x265_command,
     calculate_sample_count,
+    check_vulkan_tonemap,
     combine_crop_values,
     create_temp_encode_paths,
     distorted_index_path,
@@ -1181,3 +1183,90 @@ def test_vspipe_missing_runtime_message_names_the_redistributable() -> None:
     expected = "learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
     assert expected in message
     assert vspipe_missing_runtime_message(0) is None
+
+
+class TestCheckVulkanTonemap:
+    """The startup check that vs-placebo can render a frame."""
+
+    @staticmethod
+    def _env(tmp_path: Path, *, installed: bool = True) -> VapourSynthEnv:
+        plugins = tmp_path / "vs-plugins"
+        if installed:
+            (plugins / "vs-placebo").mkdir(parents=True)
+            _ = (plugins / "vs-placebo" / "libvs_placebo.dll").write_bytes(b"")
+        return VapourSynthEnv.from_args(tmp_path / "vs", plugins, tmp_path)
+
+    @staticmethod
+    def _run(
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        returncode: int = 0,
+        stdout: bytes = b"",
+        raises: Exception | None = None,
+    ) -> list[list[str]]:
+        calls: list[list[str]] = []
+
+        def run(
+            cmd: list[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[bytes]:
+            calls.append(cmd)
+            if raises is not None:
+                raise raises
+            return subprocess.CompletedProcess(
+                cmd, returncode, stdout, b"Failed creating vulkan context"
+            )
+
+        monkeypatch.setattr("videotuner.encoding_utils.subprocess.run", run)
+        return calls
+
+    def test_a_rendered_frame_passes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 16x16, three 16-bit planes.
+        calls = self._run(monkeypatch, stdout=b"\0" * 1536)
+        assert check_vulkan_tonemap(self._env(tmp_path)) is None
+        # The frame goes to stdout: only a rendered frame proves a device.
+        assert calls[0][-1] == "-"
+
+    @pytest.mark.parametrize(
+        ("returncode", "stdout"),
+        [
+            (0xC0000005, b""),  # Windows: the first frame crashes vspipe
+            (-11, b""),  # Linux: the same crash as a signal
+            (1, b""),  # no core.placebo: vulkan-1.dll is missing
+            (0, b""),  # the render failed and no frame came back
+            (0, b"\0" * 100),  # a short frame
+        ],
+        ids=["access_violation", "segfault", "no_plugin", "no_frame", "short_frame"],
+    )
+    def test_anything_but_a_frame_fails(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        returncode: int,
+        stdout: bytes,
+    ) -> None:
+        _ = self._run(monkeypatch, returncode=returncode, stdout=stdout)
+        message = check_vulkan_tonemap(self._env(tmp_path))
+        assert message == VULKAN_DRIVER_MESSAGE
+        assert "HDR input needs a Vulkan driver" in message
+
+    @pytest.mark.parametrize(
+        "error",
+        [OSError("vspipe.exe not found"), subprocess.TimeoutExpired("vspipe", 120)],
+        ids=["cannot_start", "timeout"],
+    )
+    def test_a_probe_that_cannot_finish_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        _ = self._run(monkeypatch, raises=error)
+        assert check_vulkan_tonemap(self._env(tmp_path)) == VULKAN_DRIVER_MESSAGE
+
+    def test_a_missing_plugin_says_to_provision(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = self._run(monkeypatch)
+        message = check_vulkan_tonemap(self._env(tmp_path, installed=False))
+        assert message is not None
+        assert "tools/update_vs.py" in message
+        assert calls == []

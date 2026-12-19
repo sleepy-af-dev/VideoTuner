@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- HDR input is now tonemapped with libplacebo's BT.2390 curve, through vs-placebo 2.0.5, instead of vs-tonemap. HDR VMAF and SSIMULACRA2 scores change, so do not compare them with scores from earlier releases. SDR scores are unchanged
+- HDR input is now tonemapped with libplacebo's BT.2390 curve, through vs-placebo 2.0.5, instead of vs-tonemap. HDR scores change, so do not compare them with scores from earlier releases. On six HDR test clips at CRF 18 and 26, the VMAF mean fell by 0.08 to 0.72 points, and the SSIMULACRA2 median moved by -0.89 to +2.61 points (up on most clips). Adjust HDR quality targets if you set them from earlier runs. SDR scores are unchanged
 - HDR input now needs a Vulkan driver. Current graphics drivers include one. A machine with no GPU needs a software driver: the README section "HDR input needs a Vulkan driver" gives the steps
 - A PQ input with no mastering display metadata now uses its MaxCLL as the tonemap peak before it falls back to 1000 cd/m2
 - The run settings show the tonemap peak and where it came from: the mastering display, MaxCLL, the HLG reference display, or an assumed value

@@ -42,7 +42,11 @@ from .media import (
     get_frame_count,
     parse_video_info,
 )
-from .metric_colour import SSIM2_TONEMAP_BACKEND, colour_assumption_notes
+from .metric_colour import (
+    SSIM2_TONEMAP_BACKEND,
+    colour_assumption_notes,
+    tonemap_source,
+)
 from .pipeline_cli import (
     PipelineArgs,
     build_arg_parser,
@@ -429,7 +433,10 @@ def _run_pipeline_body(
     # whichever of them is enabled, or both.
     tonemap_operator: str | None = None
     if (args.vmaf or args.ssim2) and is_hdr_video(info.color_trc):
-        tonemap_operator = SSIM2_TONEMAP_BACKEND
+        tone = tonemap_source(info)
+        tonemap_operator = (
+            f"{SSIM2_TONEMAP_BACKEND}, peak {tone.peak:g} cd/m2 ({tone.origin})"
+        )
 
     # Once per run rather than once per CRF iteration: both assumptions
     # follow from this probe and hold for every assessment that follows.

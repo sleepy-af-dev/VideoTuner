@@ -18,7 +18,14 @@ from typing import cast
 import pytest
 
 import build
-from build import CHECKSUMS, PYTHON_PROBE_CAP, VS_PACKAGE_SUBDIR, patch_vs_installer
+from build import (
+    CHECKSUMS,
+    GET_PIP_COMMIT,
+    GET_PIP_URL,
+    PYTHON_PROBE_CAP,
+    VS_PACKAGE_SUBDIR,
+    patch_vs_installer,
+)
 from videotuner.encoding_utils import VS_PACKAGE_SUBDIR as RUNTIME_VS_PACKAGE_SUBDIR
 
 # The probe loop as it appears upstream. R73 capped it at 10, R79 at 15, which
@@ -196,6 +203,11 @@ def test_getpip_pin_inserted_right_after_the_download() -> None:
     assert any("get-pip" in desc for desc in applied)
     assert CHECKSUMS["get_pip"] in patched
     assert patched.index("Get-FileHash") < patched.index("Write-Host next")
+    # The download names a fixed commit, not the endpoint that pip releases
+    # change; the rest of the line, such as -OutFile, is kept.
+    assert "bootstrap.pypa.io" not in patched
+    assert f'-Uri "{GET_PIP_URL}" -OutFile "$DownloadFolder\\get-pip.py"' in patched
+    assert GET_PIP_COMMIT in GET_PIP_URL
 
 
 def test_getpip_pin_skipped_when_absent_and_not_doubled() -> None:

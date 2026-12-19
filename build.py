@@ -83,13 +83,21 @@ VSPLACEBO_DIR = "vs-placebo"
 # unpacks the archive itself, which is what produces the DLL beside the exe.
 DEPENDS_URL = "https://dependencywalker.com/depends22_x64.zip"
 
+# The VapourSynth installer fetches get-pip.py from bootstrap.pypa.io, whose
+# content changes with every pip release. patch_vs_installer points it at this
+# commit of PyPA's get-pip repository instead, so the bytes cannot change. To
+# update pip, change this commit and CHECKSUMS["get_pip"] together.
+GET_PIP_COMMIT = "9edf34e63c97ae4e17aa160eee12e31269daa4b4"  # pip 26.3.1
+GET_PIP_URL = (
+    f"https://raw.githubusercontent.com/pypa/get-pip/{GET_PIP_COMMIT}/public/get-pip.py"
+)
+
 # SHA256 checksums for integrity verification (protects against compromised downloads)
 # To update: download file, run: python -c "import hashlib; print(hashlib.sha256(open('file','rb').read()).hexdigest())"  # noqa: E501  # TODO(E501): shorten line
 CHECKSUMS = {
     "vapoursynth_installer": "ee5bb140137ad5321e03b5421670331483cf50eea20de3086b9620f76e439d7f",  # noqa: E501  # TODO(E501): shorten line
-    # The VS installer script fetches and executes this bootstrap from a
-    # mutable endpoint; patch_vs_installer verifies it before execution. When
-    # PyPI updates the bootstrap, this pin fails the build until refreshed.
+    # get-pip.py at GET_PIP_COMMIT; patch_vs_installer verifies it before the
+    # installer executes it.
     "get_pip": "5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f",
     "x264": "e79043b415030e189bbfaba4a33b83fdebb0000876fe25a3a306b0da98782c49",
     "x265": "53c2da979f2b66204b7bfbd7074356a59ee7bac14bffa3d3ad5cbff066e19200",
@@ -157,9 +165,9 @@ def patch_vs_installer(script: str) -> tuple[str, list[str], list[str]]:
     - Raises the Python patch version probe limit, which upstream sets just above
       the newest release at the time and which silently caps the Python version
       installed once the interpreter gains more patch releases
-    - Verifies the get-pip.py bootstrap by SHA256 before the installer executes
-      it. The endpoint is mutable, so the build fails loudly when the served
-      bytes differ from the reviewed pin instead of running different ones
+    - Downloads the get-pip.py bootstrap from a fixed commit of PyPA's get-pip
+      repository instead of the mutable bootstrap.pypa.io, and verifies it by
+      SHA256 before the installer executes it
 
     Returns:
         Tuple of (patched script, applied descriptions, skipped descriptions).
@@ -190,14 +198,15 @@ def patch_vs_installer(script: str) -> tuple[str, list[str], list[str]]:
     elif not probe_match:
         skipped.append("Python patch version probe limit")
 
-    # Fix 3: Pin the get-pip.py bootstrap by digest. Upstream downloads it from
-    # a mutable endpoint and executes it. The check makes the build fail when
-    # the served bytes differ from the reviewed pin. It runs after Fix 1 has
-    # rewritten the line, and is skipped when the check is already in place.
+    # Fix 3: Pin the get-pip.py bootstrap. Upstream downloads it from a mutable
+    # endpoint and executes it, so a pip release broke the build. The download
+    # now names a fixed commit, and the hash check still guards the bytes. It
+    # runs after Fix 1 has rewritten the line. Once the URL is rewritten the
+    # pattern no longer matches, so the patch cannot apply twice.
     digest = CHECKSUMS["get_pip"]
     getpip_pattern = re.compile(
-        r"(Invoke-WebRequest[^\r\n]*bootstrap\.pypa\.io/get-pip\.py[^\r\n]*\r?\n)"
-        r"(?!\$getPipHash)"
+        r"(Invoke-WebRequest[^\r\n]*)https://bootstrap\.pypa\.io/get-pip\.py"
+        r"([^\r\n]*\r?\n)"
     )
     if getpip_pattern.search(script):
         verification = (
@@ -205,14 +214,15 @@ def patch_vs_installer(script: str) -> tuple[str, list[str], list[str]]:
             '"$DownloadFolder\\get-pip.py").Hash\n'
             f'if ($getPipHash -ne "{digest}") {{\n'
             f'    throw "get-pip.py SHA256 mismatch: expected {digest}, '
-            "got $getPipHash. bootstrap.pypa.io/get-pip.py is mutable; if "
-            f"PyPI updated it, refresh CHECKSUMS['get_pip'] in build.py.\"\n"
+            f'got $getPipHash, from pypa/get-pip commit {GET_PIP_COMMIT}."\n'
             "}\n"
         )
         script = getpip_pattern.sub(
-            lambda m: m.group(0) + verification, script, count=1
+            lambda m: m.group(1) + GET_PIP_URL + m.group(2) + verification,
+            script,
+            count=1,
         )
-        applied.append("Pinned get-pip.py bootstrap by SHA256")
+        applied.append("Pinned get-pip.py bootstrap to a fixed commit and SHA256")
     else:
         skipped.append("get-pip.py SHA256 pin")
 

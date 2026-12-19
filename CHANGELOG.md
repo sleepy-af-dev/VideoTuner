@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
 ### Added
 
 - Each HDR job checks for a working Vulkan driver before it starts, and a batch checks once before its first job. Without a driver, the job stops with a message instead of crashing partway through
@@ -336,7 +338,8 @@ Initial release.
 - Multi-profile comparison mode
 - Rich console progress display
 
-[Unreleased]: https://github.com/sleepy-af-dev/VideoTuner/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/sleepy-af-dev/VideoTuner/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/sleepy-af-dev/VideoTuner/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/sleepy-af-dev/VideoTuner/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/sleepy-af-dev/VideoTuner/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/sleepy-af-dev/VideoTuner/compare/v0.6.0...v0.7.0

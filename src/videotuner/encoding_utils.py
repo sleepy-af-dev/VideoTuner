@@ -1163,7 +1163,15 @@ def run_vspipe_encode(
                 error_msg += f"\n\nvspipe also failed ({vspipe_ret}):\n{vspipe_detail}"
             raise RuntimeError(error_msg)
 
-        # vspipe-only failure (e.g., VapourSynth script error)
+        # vspipe-only failure: a script error, or a reader that stopped early
+        # but exited 0, so vspipe's next write failed. The reader's last lines
+        # show how far it got.
+        tail = "\n".join(line for line in captured[-10:] if line)
+        if tail:
+            vspipe_detail += (
+                f"\n\n{Path(encoder_args[0]).name} exited 0 before vspipe "
+                + f"finished. Its last output:\n{tail}"
+            )
         raise RuntimeError(format_command_error(vspipe_ret, vspipe_args, vspipe_detail))
 
     return "\n".join(captured)

@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The run settings show the tonemap peak and where it came from: the mastering display, MaxCLL, the HLG reference display, or an assumed value
 - A source install must run `tools/update_vs.py` again to replace vs-tonemap with vs-placebo
 
+### Fixed
+
+- `tools/update_vs.py` and release builds no longer fail with a `get-pip.py` checksum error after each pip release. The bootstrap now comes from a fixed commit of PyPA's get-pip repository, and its SHA256 is still checked
+- When ffmpeg or an encoder stops reading early and vspipe's write then fails, the error now also shows the reader's exit status and its last lines of output, instead of only `fwrite() call failed`
+
 ## [0.7.2] - 2026-12-08
 
 ### Changed

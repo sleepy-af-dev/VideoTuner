@@ -581,7 +581,8 @@ def test_chain_produces_the_measured_linear_value(tmp_path: Path, case: str) -> 
     _, _, expected, _ = _CASES[case]
     got = _run_chain(tmp_path, case)
 
-    assert got.values == pytest.approx(expected, abs=1e-4)
+    # Measured on a GPU. lavapipe, a CPU driver, differs by up to 1.21e-4.
+    assert got.values == pytest.approx(expected, abs=5e-4)
     for channel in got.values:
         assert 0.0 <= channel <= 1.0 + 1e-4
 

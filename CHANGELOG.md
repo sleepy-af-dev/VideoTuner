@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each HDR job checks for a working Vulkan driver before it starts, and a batch checks once before its first job. Without a driver, the job stops with a message instead of crashing partway through
+
+### Changed
+
+- HDR input is now tonemapped with libplacebo's BT.2390 curve, through vs-placebo 2.0.5, instead of vs-tonemap. HDR VMAF and SSIMULACRA2 scores change, so do not compare them with scores from earlier releases. SDR scores are unchanged
+- HDR input now needs a Vulkan driver. Current graphics drivers include one. A machine with no GPU needs a software driver: the README section "HDR input needs a Vulkan driver" gives the steps
+- A PQ input with no mastering display metadata now uses its MaxCLL as the tonemap peak before it falls back to 1000 cd/m2
+- The run settings show the tonemap peak and where it came from: the mastering display, MaxCLL, the HLG reference display, or an assumed value
+- A source install must run `tools/update_vs.py` again to replace vs-tonemap with vs-placebo
+
 ## [0.7.2] - 2026-12-08
 
 ### Changed

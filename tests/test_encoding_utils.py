@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from videotuner import encoding_utils
 from videotuner.encoder_type import EncoderType
 from videotuner.encoding_utils import (
     HDR_TRANSFER_CHARACTERISTICS,
@@ -1189,12 +1190,11 @@ class TestCheckVulkanTonemap:
     """The startup check that vs-placebo can render a frame."""
 
     @staticmethod
-    def _env(tmp_path: Path, *, installed: bool = True) -> VapourSynthEnv:
-        plugins = tmp_path / "vs-plugins"
-        if installed:
-            (plugins / "vs-placebo").mkdir(parents=True)
-            _ = (plugins / "vs-placebo" / "libvs_placebo.dll").write_bytes(b"")
-        return VapourSynthEnv.from_args(tmp_path / "vs", plugins, tmp_path)
+    def _env(tmp_path: Path) -> VapourSynthEnv:
+        # No DLL on disk: VapourSynth, not the file system, says if it loaded.
+        return VapourSynthEnv.from_args(
+            tmp_path / "vs", tmp_path / "vs-plugins", tmp_path
+        )
 
     @staticmethod
     def _run(
@@ -1233,11 +1233,11 @@ class TestCheckVulkanTonemap:
         [
             (0xC0000005, b""),  # Windows: the first frame crashes vspipe
             (-11, b""),  # Linux: the same crash as a signal
-            (1, b""),  # no core.placebo: vulkan-1.dll is missing
+            (1, b""),  # the script failed some other way
             (0, b""),  # the render failed and no frame came back
             (0, b"\0" * 100),  # a short frame
         ],
-        ids=["access_violation", "segfault", "no_plugin", "no_frame", "short_frame"],
+        ids=["access_violation", "segfault", "script_error", "no_frame", "short_frame"],
     )
     def test_anything_but_a_frame_fails(
         self,
@@ -1262,11 +1262,19 @@ class TestCheckVulkanTonemap:
         _ = self._run(monkeypatch, raises=error)
         assert check_vulkan_tonemap(self._env(tmp_path)) == VULKAN_DRIVER_MESSAGE
 
-    def test_a_missing_plugin_says_to_provision(
+    def test_a_plugin_that_did_not_load_names_both_causes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        calls = self._run(monkeypatch)
-        message = check_vulkan_tonemap(self._env(tmp_path, installed=False))
+        _ = self._run(monkeypatch, returncode=3)
+        message = check_vulkan_tonemap(self._env(tmp_path))
         assert message is not None
+        assert message != VULKAN_DRIVER_MESSAGE
         assert "tools/update_vs.py" in message
-        assert calls == []
+        assert "vulkan-1.dll" in message
+
+    def test_the_probe_asks_vapoursynth_for_the_plugin(self) -> None:
+        # The exit code the not-loaded branch above relies on.
+        script = encoding_utils._VULKAN_PROBE_SCRIPT  # pyright: ignore[reportPrivateUsage]
+        guard = 'if not hasattr(core, "placebo"):\n    raise SystemExit(3)\n'
+        assert guard in script
+        assert script.index(guard) < script.index("core.placebo.Tonemap")

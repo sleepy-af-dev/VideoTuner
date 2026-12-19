@@ -657,15 +657,19 @@ def check_vspipe_runtime() -> str | None:
 
 
 # One 16x16 PQ frame through the tonemap. Its raw YUV444P16 output is
-# 16 * 16 * 3 planes * 2 bytes.
+# 16 * 16 * 3 planes * 2 bytes. Exit 3 means VapourSynth did not load the
+# plugin, wherever it searched.
 _VULKAN_PROBE_SCRIPT = """\
 import vapoursynth as vs
 core = vs.core
+if not hasattr(core, "placebo"):
+    raise SystemExit(3)
 clip = core.std.BlankClip(format=vs.YUV444P16, width=16, height=16, length=1)
 clip = core.std.SetFrameProps(clip, _Transfer=16, _Primaries=9, _Matrix=9)
 core.placebo.Tonemap(clip, src_csp=1, dst_csp=0, src_max=1000.0).set_output()
 """
 _VULKAN_PROBE_BYTES = 16 * 16 * 3 * 2
+_PLUGIN_NOT_LOADED = 3
 
 VULKAN_DRIVER_MESSAGE = (
     "An HDR input is tonemapped with libplacebo, which needs a working Vulkan "
@@ -682,6 +686,8 @@ def check_vulkan_tonemap(vs_env: VapourSynthEnv) -> str | None:
     created; the process then crashes on the first frame, or returns no frame
     at all. So only a rendered frame of the right size counts as success, and
     any other outcome fails the check, whatever the exit code or message.
+    The plugin is looked for by VapourSynth itself, in every place it
+    searches, so the check sees what the assessments will see.
 
     Args:
         vs_env: The VapourSynth environment the assessments will run in.
@@ -689,9 +695,6 @@ def check_vulkan_tonemap(vs_env: VapourSynthEnv) -> str | None:
     Returns:
         None when a frame rendered, otherwise the text to show the user.
     """
-    dll = vs_env.vs_plugin_dir / "vs-placebo" / "libvs_placebo.dll"
-    if not dll.exists():
-        return f"vs-placebo is not installed at {dll}. Run tools/update_vs.py."
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "vulkan_probe.vpy"
         _ = script.write_text(_VULKAN_PROBE_SCRIPT, encoding="utf-8")
@@ -710,6 +713,14 @@ def check_vulkan_tonemap(vs_env: VapourSynthEnv) -> str | None:
             return VULKAN_DRIVER_MESSAGE
     if proc.returncode == 0 and len(proc.stdout) == _VULKAN_PROBE_BYTES:
         return None
+    if proc.returncode == _PLUGIN_NOT_LOADED:
+        # Without vulkan-1.dll the installed DLL cannot load either.
+        return (
+            f"VapourSynth could not load vs-placebo from {vs_env.vs_plugin_dir}. "
+            + "If it is not installed, run tools/update_vs.py. If it is, the "
+            + "Vulkan runtime (vulkan-1.dll) is probably missing: see 'HDR input "
+            + "needs a Vulkan driver' in README.md."
+        )
     logging.getLogger(__name__).error(
         "Vulkan check failed: vspipe exit %d, %d bytes of output, stderr:\n%s",
         proc.returncode,
